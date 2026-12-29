@@ -183,6 +183,11 @@ pub fn init(mut s: State) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Clock, 
     s.tab = saved.active_tab
     s.history = saved.recent_history.clone()
     refresh(mut s)
+    if s.tab == 0 {
+        if core.index_of_station(s.stations.view_of(), saved.selected_station.clone()) is .Some(i) { s.sel = i }
+    } else if s.tab == 1 {
+        if core.index_of_station(s.favorites.view_of(), saved.selected_station.clone()) is .Some(i) { s.sel = i }
+    }
 }
 
 /// Handles one message; polls the player and records tracks.

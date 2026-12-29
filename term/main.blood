@@ -65,6 +65,7 @@ pub fn on_key(mut s: State, ev: terminal.Event) -> tui.Action needs {
                 if code == terminal.KEY_ENTER {
                     s.editing = false
                     refresh(mut s)
+                    persist(s)
                     return .Redraw
                 }
                 if code == terminal.KEY_ESCAPE {
@@ -88,6 +89,7 @@ pub fn on_key(mut s: State, ev: terminal.Event) -> tui.Action needs {
             if code == terminal.KEY_TAB {
                 s.tab = (s.tab + 1) % 3
                 s.sel = 0
+                persist(s)
                 return .Redraw
             }
             if s.tab != 2 {
@@ -127,6 +129,7 @@ pub fn on_key(mut s: State, ev: terminal.Event) -> tui.Action needs {
                 if code == 's' {
                     s.sort = core.sort_next(s.sort)
                     refresh(mut s)
+                    persist(s)
                     return .Redraw
                 }
                 if code == 'r' {

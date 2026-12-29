@@ -171,7 +171,10 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             poll(mut s)
             cmds.after(std.time.millis(400), .Tick)
         },
-        .Select(i) => s.sel = i,
+        .Select(i) => {
+            s.sel = i
+            persist(s)
+        },
         .Play => play_selected(mut s),
         .Pause => {
             let _ = core.Player.toggle_pause()
@@ -181,20 +184,26 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Tab(t) => {
             s.tab = t
             s.sel = 0
+            persist(s)
         },
         .CycleSort => {
             s.sort = core.sort_next(s.sort)
             refresh(mut s)
+            persist(s)
         },
         .Reload => refresh(mut s),
         .Search(q) => {
             s.query = q
             cmds.after(std.time.millis(600), .SearchNow)
         },
-        .SearchNow => refresh(mut s),
+        .SearchNow => {
+            refresh(mut s)
+            persist(s)
+        },
         .ClearSearch => {
             s.query = ""
             refresh(mut s)
+            persist(s)
         },
         .VolumeUp => bump_volume(mut s, 5),
         .VolumeDown => bump_volume(mut s, -5),
@@ -202,7 +211,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let iv = if f < 0.0 { 0u64 } else if f > 100.0 { 100u64 } else { f.to_u64() }
             s.volume = iv
             core.Player.set_volume(iv)
-            s.dirty = true
+            persist(s)
         },
     }
     move cmds

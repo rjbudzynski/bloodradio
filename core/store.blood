@@ -46,6 +46,11 @@ pub fn load_state() -> State needs { std.sys.Fs, std.sys.Env } {
     let text = std.sys.Fs.read_text(path) ?? ""
     if text.len() == 0 { return State.new() }
     let st = std.json.decode<State>(text) ?? State.new()
+    // Clamp values a corrupt or hand-edited file may violate: volume is a percentage, and
+    // active_tab must stay within the range either front-end understands (0..=2; the GUI
+    // additionally clamps to its own two tabs in its init).
+    if st.volume > 100 { st.volume = 100 }
+    if st.active_tab > 2 { st.active_tab = 2 }
     st.recent_history = clean_history(std.mem.take(mut st.recent_history))
     st
 }
@@ -94,6 +99,19 @@ pub fn is_favorite(stations: [Station], station: Station) -> bool {
     false
 }
 
+/// The index of the station `stub` names (by uuid, else url), or none when nothing matches.
+pub fn index_of_station(stations: [Station], stub: StationRef) -> Option<u64> {
+    if stub.uuid.len() == 0 && stub.url.len() == 0 { return .None }
+    std.slice.find_index(stations, { st => matches_ref(st, stub) })
+}
+
+priv fn matches_ref(station: Station, stub: StationRef) -> bool {
+    if stub.uuid.len() > 0 && station.stationuuid.len() > 0 {
+        return station.stationuuid == stub.uuid
+    }
+    return stub.url.len() > 0 && station.url_resolved == stub.url
+}
+
 test "favorites round-trip and refresh the m3u playlist" {
     provide { std.sys.MemFs, std.sys.Env.Test } {
         std.sys.Env.Test.set("XDG_CONFIG_HOME", "/cfg")
@@ -129,4 +147,31 @@ test "state round-trips and missing fields fall back to defaults" {
         let partial = load_state()
         assert partial.volume == 55 && partial.browse_sort == "votes"
     }
+}
+
+test "load_state clamps out-of-range volume and tab" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/cfg")
+        std.sys.Env.Test.set("HOME", "/home")
+        let st = State.new()
+        st.volume = 250
+        st.active_tab = 99
+        assert save_state(st)
+        let back = load_state()
+        assert back.volume == 100
+        assert back.active_tab == 2
+        std.sys.write_text("/cfg/radiogo/state.json", "{\"volume\": 4294967296, \"active_tab\": 7}")?
+        let back2 = load_state()
+        assert back2.volume == 100 && back2.active_tab == 2
+    }
+}
+
+test "index_of_station matches by uuid first, then url, and never an empty stub" {
+    let stations: Vec<Station> = []
+    stations.push(Station { stationuuid: "u1", url_resolved: "https://x/1" })
+    stations.push(Station { stationuuid: "u2", url_resolved: "https://x/2" })
+    assert index_of_station(stations.view_of(), StationRef { uuid: "u2", url: "https://x/wrong" }) == .Some(1)
+    assert index_of_station(stations.view_of(), StationRef { uuid: "", url: "https://x/1" }) == .Some(0)
+    assert index_of_station(stations.view_of(), StationRef { uuid: "missing", url: "https://x/2" }) == .None
+    assert index_of_station(stations.view_of(), StationRef { uuid: "", url: "" }) == .None
 }

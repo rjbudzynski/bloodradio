@@ -140,8 +140,14 @@ pub fn init(mut s: State) -> () needs { std.sys.Fs, std.sys.Env, http.Client } {
     s.sort = core.sort_from_name(saved.browse_sort)
     s.query = saved.search_query.clone()
     s.tab = saved.active_tab
+    if s.tab > 1 { s.tab = 1 }
     s.history = saved.recent_history.clone()
     refresh(mut s)
+    if s.tab == 0 {
+        if core.index_of_station(s.stations.view_of(), saved.selected_station.clone()) is .Some(i) { s.sel = i }
+    } else {
+        if core.index_of_station(s.favorites.view_of(), saved.selected_station.clone()) is .Some(i) { s.sel = i }
+    }
 }
 
 /// Polls the player, records a new ICY title and saves when something changed.
