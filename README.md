@@ -12,6 +12,9 @@ history — with two front-ends (a terminal UI and a native window) sharing one 
 with the Go radiogo app, and build as a double-clickable `.app`. It is a port onto a pre-alpha
 compiler, so expect rough edges; see [Known gaps](#known-gaps-compared-with-radiogo).
 
+For coding agents: read [AGENTS.md](AGENTS.md) (repo rules and the Blood skill pointer) and
+[docs/blood-notes.md](docs/blood-notes.md) (the gotchas this app cost us).
+
 ## Requirements
 
 - Blood 0.0.26 (`curl -fsSL https://blood-lang.org/install.sh | sh`, then `~/.blood/bin` on `PATH`)
