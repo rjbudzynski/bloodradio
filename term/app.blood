@@ -1,9 +1,12 @@
 namespace term
 
-/// Messages that drive the app through update.
-@derive(Copy)
+/// Messages that drive the app through update. `Results` carries a finished
+/// background search (see fetch_and_send); `gen` tags it so stale fetches
+/// superseded by newer ones are dropped.
 pub enum Msg {
     Tick,
+    Results(core.FetchOutcome),
+    Debug(u64),
 }
 
 /// Everything the terminal UI shows and persists: shared state plus the
@@ -14,10 +17,13 @@ pub struct State {
     pub status: core.Playback = .Idle,
     pub message: str = "",
     pub dirty: bool = false,
+    pub fetch_gen: u64 = 0,
+    pub restored: bool = false,
+    pub saved: core.State = core.State {},
 }
 
 pub fn State.new() -> State {
-    State { sh: core.Shared {}, editing: false, status: .Idle, message: "", dirty: false }
+    State { sh: core.Shared {}, editing: false, status: .Idle, message: "", dirty: false, fetch_gen: 0, restored: false, saved: core.State {} }
 }
 
 /// How many rows the active tab lists.
@@ -49,7 +55,9 @@ pub fn drop_last(text: str) -> str {
     out
 }
 
-/// Reloads the browse list for the current query and sort.
+/// Reloads the browse list for the current query and sort, blocking the
+/// caller. Only `init`/the synchronous fallback use this; the normal path
+/// is `start_fetch`, which delivers results as a Msg.Results message.
 pub fn refresh(mut s: State) -> () needs { http.Client } {
     match try { core.search(core.browse_options(s.sh))? } {
         .Ok(xs) => {
@@ -62,6 +70,15 @@ pub fn refresh(mut s: State) -> () needs { http.Client } {
             s.message = "directory unreachable"
         },
     }
+}
+
+/// Starts a background search for the current query/sort and bumps the
+/// generation so any earlier in-flight fetch is dropped on arrival.
+/// SPIKE: the fork itself lives in main (needs the inbox sink + waker);
+/// this only owns the generation bookkeeping.
+pub fn bump_fetch_gen(mut s: State) -> u64 {
+    s.fetch_gen += 1
+    s.fetch_gen
 }
 
 /// Plays the selected station, updating history and state.
@@ -115,17 +132,34 @@ pub fn persist(mut s: State) -> bool needs { std.sys.Fs, std.sys.Env } {
     false
 }
 
-/// Loads favorites, saved state and the first browse page.
-pub fn init(mut s: State) -> () needs { std.sys.Fs, std.sys.Env, http.Client } {
-    let saved = core.load_state()
+/// Loads favorites and saved state WITHOUT fetching the browse list; the
+/// first fetch is kicked off by main after the runtime starts (SPIKE).
+pub fn init(mut s: State) -> () needs { std.sys.Fs, std.sys.Env } {
+    s.saved = core.load_state()
     core.load_saved(mut s.sh)
-    refresh(mut s)
-    core.restore_selection(mut s.sh, saved)
 }
 
 /// Handles one message; polls the player and records tracks.
 pub fn update(mut s: State, move msg: Msg) -> tui.Action needs { core.Player, av.Engine, std.sys.Clock, std.sys.Fs, std.sys.Env } {
     match msg {
+        .Debug(n) => {
+            s.message = "dbg ${n} gen=${s.fetch_gen}"
+        },
+        .Results(outcome) => {
+            if outcome.gen == s.fetch_gen {
+                if outcome.ok {
+                    s.sh.stations = outcome.stations
+                    s.sh.sel = 0
+                    s.message = "loading…"
+                } else {
+                    s.message = "directory unreachable"
+                }
+                if !s.restored {
+                    s.restored = true
+                    core.restore_selection(mut s.sh, s.saved.clone())
+                }
+            }
+        },
         .Tick => {
             av.Engine.pump(200)
             s.status = core.Player.status()

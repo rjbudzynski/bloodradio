@@ -91,6 +91,26 @@ pub fn search(opts: SearchOptions) -> Vec<Station> needs { http.Client } fails {
     api_get<Vec<Station>>(search_path(opts))?
 }
 
+/// Outcome of one background search, tagged with the caller's generation so
+/// stale results (superseded by a newer search) can be dropped on arrival.
+pub struct FetchOutcome {
+    pub gen: u64 = 0,
+    pub stations: Vec<Station> = [],
+    pub ok: bool = false,
+}
+
+/// Runs a search and packages the result for delivery back to the UI thread
+/// (SPIKE for async fetch: called on a worker task, never fails).
+pub fn fetch_outcome(gen: u64, opts: SearchOptions) -> FetchOutcome needs { http.Client } {
+    match try { search(opts)? } {
+        .Ok(xs) => FetchOutcome { gen, stations: xs, ok: true },
+        .Err(e) => {
+            let _ = e
+            FetchOutcome { gen, stations: [], ok: false }
+        },
+    }
+}
+
 /// The most-voted stations.
 pub fn top(limit: u64) -> Vec<Station> needs { http.Client } fails { http.ClientError } {
     search(SearchOptions { limit })?

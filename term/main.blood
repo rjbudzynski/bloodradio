@@ -217,9 +217,42 @@ pub fn tick_loop(move sink: std.sync.Sink<Msg>, waker: terminal.Waker) needs { s
     }
 }
 
+/// SPIKE worker: runs one background search and sends its outcome into the
+/// UI inbox, waking the runtime (same pattern as tick_loop).
+pub fn fetch_and_send(gen: u64, opts: core.SearchOptions, move sink: std.sync.Sink<Msg>, waker: terminal.Waker) needs { std.tasks.Tasks, http.Client, terminal.TermWakeSys } {
+    defer std.sync.Sink.release(move sink)
+    match sink.try_send(.Debug(1)) {
+        .Ok(()) => { let _ = waker.wake() },
+        .Err(_) => (),
+    }
+    let outcome = core.fetch_outcome(gen, opts)
+    match sink.try_send(.Debug(2)) {
+        .Ok(()) => { let _ = waker.wake() },
+        .Err(_) => (),
+    }
+    match sink.try_send(.Results(outcome)) {
+        .Ok(()) => { let _ = waker.wake() },
+        .Err(_) => (),
+    }
+    match sink.try_send(.Debug(3)) {
+        .Ok(()) => { let _ = waker.wake() },
+        .Err(_) => (),
+    }
+}
+
 pub fn main() -> u8 {
     provide {
-        http.Client.Host,
+        http.Client.Reactor(http.ClientReactorConfig.default()),
+        std.sys.Poll.Live,
+        std.sys.TlsRoots.Live,
+        std.sys.Clock.Live,
+        std.sys.Random.Live,
+        std.sys.Net.Live,
+        std.sys.Dns.Live,
+        std.sys.SystemEnv,
+        std.sys.SystemFs,
+        http.DnsLookup,
+        std.tasks.PoolTasks,
         std.os.Libc,
         std.os.ExitCleanup,
         terminal.HostSys,
@@ -237,8 +270,14 @@ pub fn main() -> u8 {
         let sink = inbox.sink()
         let state = State.new()
         init(mut state)
+        // SPIKE: no blocking fetch here — the first search runs as a forked
+        // task inside the scope and lands as Msg.Results.
         let status = scope {
+            let gen = bump_fetch_gen(mut state)
+            state.message = "loading…"
             let task = fork { tick_loop(move sink.share(), waker) }
+            let opts = core.browse_options(state.sh)
+            let fetch = fork { fetch_and_send(gen, opts, move sink.share(), waker) }
             let code = tui.run(
                 mut rt, mut state, config, wake, inbox,
                 { mut s, mut v => draw(s, mut v) },
@@ -247,6 +286,7 @@ pub fn main() -> u8 {
             )
             std.sync.Channel.close(inbox)
             let _ = std.tasks.Task.join(move task)
+            let _ = std.tasks.Task.join(move fetch)
             std.sync.Sink.close(sink)
             std.sync.Sink.release(move sink)
             std.sync.Channel.release(inbox)
