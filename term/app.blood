@@ -150,13 +150,19 @@ pub fn toggle_favorite(mut s: State) -> () needs { std.sys.Fs, std.sys.Env } {
     if selected(s) is .Some(st) {
         let favs = std.mem.take(mut s.favorites)
         s.favorites = core.toggle_favorite(favs, st)
-        let _ = core.save_favorites(s.favorites.clone())
+        if core.save_favorites(s.favorites.clone()) {
+            s.message = ""
+        } else {
+            s.message = "could not save favorites"
+        }
         s.dirty = true
     }
 }
 
 /// Saves state.json with the persisted fields.
-pub fn persist(s: State) -> () needs { std.sys.Fs, std.sys.Env } {
+/// Saves state.json with the persisted fields; returns false (and does not claim
+/// success) when the write fails, so callers can surface it via `message`.
+pub fn persist(mut s: State) -> bool needs { std.sys.Fs, std.sys.Env } {
     let selected_ref = core.StationRef { uuid: "", url: "" }
     if selected(s) is .Some(st) {
         selected_ref.uuid = st.stationuuid.clone()
@@ -170,7 +176,11 @@ pub fn persist(s: State) -> () needs { std.sys.Fs, std.sys.Env } {
         selected_station: selected_ref,
         recent_history: s.history.clone(),
     }
-    let _ = core.save_state(st)
+    if core.save_state(st) {
+        return true
+    }
+    s.message = "could not save state"
+    false
 }
 
 /// Loads favorites, saved state and the first browse page.
@@ -211,7 +221,7 @@ pub fn update(mut s: State, move msg: Msg) -> tui.Action needs { core.Player, av
                 }
             }
             if s.dirty {
-                persist(s)
+                persist(mut s)
                 s.dirty = false
             }
         },

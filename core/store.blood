@@ -13,39 +13,67 @@ pub fn m3u_text(stations: [Station]) -> str {
     out
 }
 
-/// Saved favorites, or an empty list when there is none yet.
+/// Moves an undecodable store file aside (`<path>.bak`) so the next save cannot
+/// silently destroy data the user could recover by hand. A failed rename leaves
+/// the original in place; the caller still returns its defaults, and the next
+/// save overwrites as before (no worse than the old behaviour).
+priv fn backup_corrupt(path: str) -> bool needs { std.sys.Fs } {
+    let bak = "${path}.bak"
+    try { std.sys.Fs.rename(path, bak)?; true } catch { _ => false }
+}
+
+/// Saved favorites, or an empty list when there is none yet. An undecodable file
+/// is moved to `favorites.json.bak` before any save can overwrite it.
 pub fn load_favorites() -> Vec<Station> needs { std.sys.Fs, std.sys.Env } {
     let path = favorites_path()
     if !(std.sys.Fs.exists(path) ?? false) { return [] }
     let text = std.sys.Fs.read_text(path) ?? ""
     if text.len() == 0 { return [] }
-    std.json.decode<Vec<Station>>(text) ?? []
+    match try { std.json.decode<Vec<Station>>(text)? } {
+        .Ok(xs) => xs,
+        .Err(e) => {
+            let _ = e
+            let _ = backup_corrupt(path)
+            []
+        },
+    }
 }
 
-/// Writes favorites.json atomically and refreshes ~/.config/mpv/radio.m3u.
+/// Writes favorites.json atomically, then refreshes ~/.config/mpv/radio.m3u.
+/// The JSON goes first: if the playlist write fails, favorites.json (the source
+/// of truth) is already correct and the caller sees `false`.
 pub fn save_favorites(move stations: Vec<Station>) -> bool needs { std.sys.Fs, std.sys.Env } {
     let _ = ensure_dir(config_dir())
     let _ = ensure_dir(std.path.parent(mpv_playlist_path()) ?? ".")
-    let playlist = m3u_text(stations)
-    let playlist_ok = try {
-        std.sys.Fs.write_atomic(mpv_playlist_path(), std.bytes.of_str(playlist).view_of())?
-        true
-    } catch { _ => false }
     let json = std.json.encode(stations)
     let json_ok = try {
         std.sys.Fs.write_atomic(favorites_path(), std.bytes.of_str(json).view_of())?
         true
     } catch { _ => false }
-    playlist_ok && json_ok
+    if !json_ok { return false }
+    let playlist = m3u_text(stations)
+    let playlist_ok = try {
+        std.sys.Fs.write_atomic(mpv_playlist_path(), std.bytes.of_str(playlist).view_of())?
+        true
+    } catch { _ => false }
+    playlist_ok
 }
 
-/// Saved UI state, or defaults when there is none yet.
+/// Saved UI state, or defaults when there is none yet. An undecodable file is
+/// moved to `state.json.bak` before any save can overwrite it.
 pub fn load_state() -> State needs { std.sys.Fs, std.sys.Env } {
     let path = state_path()
     if !(std.sys.Fs.exists(path) ?? false) { return State.new() }
     let text = std.sys.Fs.read_text(path) ?? ""
     if text.len() == 0 { return State.new() }
-    let st = std.json.decode<State>(text) ?? State.new()
+    let st = match try { std.json.decode<State>(text)? } {
+        .Ok(st) => st,
+        .Err(e) => {
+            let _ = e
+            let _ = backup_corrupt(path)
+            State.new()
+        },
+    }
     // Clamp values a corrupt or hand-edited file may violate: volume is a percentage, and
     // active_tab must stay within the range either front-end understands (0..=2; the GUI
     // additionally clamps to its own two tabs in its init).
@@ -174,4 +202,39 @@ test "index_of_station matches by uuid first, then url, and never an empty stub"
     assert index_of_station(stations.view_of(), StationRef { uuid: "", url: "https://x/1" }) == .Some(0)
     assert index_of_station(stations.view_of(), StationRef { uuid: "missing", url: "https://x/2" }) == .None
     assert index_of_station(stations.view_of(), StationRef { uuid: "", url: "" }) == .None
+}
+
+test "undecodable favorites are backed up before the next save overwrites them" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/cfg")
+        std.sys.Env.Test.set("HOME", "/home")
+        std.sys.Fs.make_dir_all("/cfg/radiogo")?
+        std.sys.write_text("/cfg/radiogo/favorites.json", "not json at all")?
+        assert load_favorites().len() == 0
+        assert std.sys.Fs.exists("/cfg/radiogo/favorites.json.bak") ?? false
+        assert std.sys.Fs.read_text("/cfg/radiogo/favorites.json.bak")? == "not json at all"
+        assert !(std.sys.Fs.exists("/cfg/radiogo/favorites.json") ?? true)
+        // The next toggle must not destroy the backup: it saves a fresh file alongside it.
+        let list: Vec<Station> = []
+        let list = toggle_favorite(move list, Station { stationuuid: "u9", name: "Radio 357", url_resolved: "https://x/357" })
+        assert save_favorites(move list)
+        assert load_favorites().len() == 1
+        assert std.sys.Fs.read_text("/cfg/radiogo/favorites.json.bak")? == "not json at all"
+    }
+}
+
+test "undecodable state is backed up and loads as defaults" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/cfg")
+        std.sys.Env.Test.set("HOME", "/home")
+        std.sys.Fs.make_dir_all("/cfg/radiogo")?
+        std.sys.write_text("/cfg/radiogo/state.json", "{broken")?
+        let st = load_state()
+        assert st.volume == 70 && st.recent_history.len() == 0
+        assert std.sys.Fs.read_text("/cfg/radiogo/state.json.bak")? == "{broken"
+        assert !(std.sys.Fs.exists("/cfg/radiogo/state.json") ?? true)
+        // A subsequent save recreates state.json; the backup survives untouched.
+        assert save_state(State.new())
+        assert std.sys.Fs.read_text("/cfg/radiogo/state.json.bak")? == "{broken"
+    }
 }
