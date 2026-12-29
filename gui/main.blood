@@ -11,6 +11,7 @@ pub enum Msg {
     Reload,
     Search(str),
     SearchNow,
+    ClearSearch,
     VolumeUp,
     VolumeDown,
     Volume(f32),
@@ -95,7 +96,15 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
         v.text("head", "bloodradio   ${head_line(s)}", header_st)
         v.row("toolbar", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-            v.field("search", "Search", s.query.clone(), ui.FieldSpec { style: field_st }, { move q => .Search(q) })
+            v.stack("searchwrap", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 } }) { mut v =>
+                v.field("search", "Search", s.query.clone(), ui.FieldSpec { style: field_st, w: .Fill, h: .Fixed { pt: 34.0 } }, { move q => .Search(q) })
+                if s.query.len() > 0 {
+                    let clearwrap_st = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: 3.0, bottom: 0.0, specified: true } })
+                    v.row("clearwrap", ui.Box { style: clearwrap_st, w: .Fill, h: .Fill, justify: .End, align: .Center }) { mut v =>
+                        ui.kit.icon_button(mut v, "clear", "Clear search", "xmark", .Sm, .Ghost, th, .ClearSearch)
+                    }
+                }
+            }
             v.col("sortbox", ui.Box { w: .Hug }, { mut v =>
                 ui.kit.button(mut v, "sort", "Sort: ${sort_label(s.sort)}", ui.kit.ButtonStyle { kind: .Secondary }, th, .CycleSort)
             })
@@ -183,6 +192,10 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             cmds.after(std.time.millis(600), .SearchNow)
         },
         .SearchNow => refresh(mut s),
+        .ClearSearch => {
+            s.query = ""
+            refresh(mut s)
+        },
         .VolumeUp => bump_volume(mut s, 5),
         .VolumeDown => bump_volume(mut s, -5),
         .Volume(f) => {

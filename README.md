@@ -82,7 +82,8 @@ dependencies.
 
 ### Desktop window
 
-Type in the **Search** field (searches after a short debounce), click a station in the list
+Type in the **Search** field (searches after a short debounce; a small **✕** at its right edge
+clears the query and reloads the top stations), click a station in the list
 (selected row is filled with the accent colour), then use **Play**, **Pause/Resume**,
 **☆/★ Favorite** and the volume slider; **Sort** cycles the order and the **Browse** /
 **Favorites** pill tabs switch the list. Recently played entries appear under the controls.
