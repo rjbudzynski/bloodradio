@@ -89,6 +89,13 @@ Type in the **Search** field (searches after a short debounce), click a station 
 All controls are `ui.kit` buttons (visible surface, border, hover/press states) rather than bare
 text; the window leaves 46 pt above the header for the traffic lights.
 
+The panel on the right describes the station **currently playing** (heading `Now playing: …`);
+before playback starts it shows the station selected in the list (heading `Selected: …`), and
+the **Favorite** button acts on whichever station the panel describes. The header reflects the
+player's state (`idle` / `loading` / `playing` / `paused` / `failed`) plus the current ICY
+title; a 400 ms `ui.Cmds.after` poll chain starts with the first UI message and repolls the
+player, records new tracks and saves state.
+
 ## Files
 
 Both front-ends read and write the same files the Go radiogo app uses, so state is shared:

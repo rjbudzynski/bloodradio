@@ -12,6 +12,8 @@ pub struct State {
     pub status: core.Playback = .Idle,
     pub title: str = "",
     pub now_station: str = "",
+    pub playing: core.Station = core.Station {},
+    pub ticking: bool = false,
     pub history: Vec<core.RecentEntry> = [],
     pub message: str = "",
     pub dirty: bool = false,
@@ -20,8 +22,8 @@ pub struct State {
 pub fn State.new() -> State {
     State {
         tab: 0, stations: [], favorites: [], sel: 0, query: "", sort: .Votes,
-        volume: 70, status: .Idle, title: "", now_station: "", history: [],
-        message: "", dirty: false,
+        volume: 70, status: .Idle, title: "", now_station: "", playing: core.Station {},
+        ticking: false, history: [], message: "", dirty: false,
     }
 }
 
@@ -35,6 +37,11 @@ pub fn station_at(s: State, i: u64) -> Option<core.Station> {
 
 pub fn selected(s: State) -> Option<core.Station> {
     station_at(s, s.sel)
+}
+
+/// The station the right-hand panel describes: what is playing, else what is selected.
+pub fn panel_station(s: State) -> Option<core.Station> {
+    if s.now_station.len() > 0 { .Some(s.playing.clone()) } else { selected(s) }
 }
 
 pub fn status_label(p: core.Playback) -> str {
@@ -73,6 +80,7 @@ pub fn play_selected(mut s: State) -> () needs { core.Player, std.sys.Clock } {
         match try { core.Player.play(st.url_resolved.clone(), s.volume)? } {
             .Ok(()) => {
                 s.now_station = st.name.clone()
+                s.playing = st.clone()
                 s.title = ""
                 s.status = .Loading
                 s.message = ""
@@ -100,7 +108,7 @@ pub fn bump_volume(mut s: State, delta: i64) -> () needs { core.Player } {
 }
 
 pub fn toggle_favorite(mut s: State) -> () needs { std.sys.Fs, std.sys.Env } {
-    if selected(s) is .Some(st) {
+    if panel_station(s) is .Some(st) {
         let favs = std.mem.take(mut s.favorites)
         s.favorites = core.toggle_favorite(favs, st)
         let _ = core.save_favorites(s.favorites.clone())

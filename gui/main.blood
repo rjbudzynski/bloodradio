@@ -36,9 +36,10 @@ fn head_line(s: State) -> str {
 }
 
 fn details(s: State) -> str {
-    match selected(s) {
+    match panel_station(s) {
         .Some(st) => {
-            let out = "${st.name}\n${st.country}"
+            let head = if s.now_station.len() > 0 { "Now playing" } else { "Selected" }
+            let out = "${head}: ${st.name}\n${st.country}"
             if st.language.len() > 0 { out.push(" · ${st.language}") }
             if st.codec.len() > 0 { out.push(" · ${st.codec} ${st.bitrate}k") }
             if st.votes > 0 { out.push(" · ${st.votes} votes") }
@@ -50,7 +51,7 @@ fn details(s: State) -> str {
 }
 
 fn fav_label(s: State) -> str {
-    match selected(s) {
+    match panel_station(s) {
         .Some(st) => if core.is_favorite(s.favorites.view_of(), st) { "★ Favorite" } else { "☆ Favorite" },
         .None => "☆ Favorite",
     }
@@ -152,6 +153,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs {
     core.Player, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Env,
 } {
+    if !s.ticking {
+        s.ticking = true
+        cmds.after(std.time.millis(400), .Tick)
+    }
     match msg {
         .Tick => {
             poll(mut s)
@@ -194,8 +199,6 @@ pub fn main() -> u8 {
     provide { http.Client.Host, ui.WindowHost, av.Live, av.Engine } {
         let state = State.new()
         init(mut state)
-        let feed = ui.Cmds.new<Msg>()
-        feed.after(std.time.millis(400), .Tick)
         ui.run("bloodradio", 960.0, 640.0, move state, draw, on)
     }
 }
