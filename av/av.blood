@@ -20,6 +20,11 @@ pub shareable extern service Engine {
 /// The core.Player service on top of AVFoundation.
 pub layer Live: core.Player needs { Engine } {
     fn play(url: str, volume: u64) fails { core.PlaybackError } {
+        // Validate before Engine.start()/play(): the engine's play stops the
+        // current stream first, so an invalid URL must fail here — otherwise
+        // the caller records a history row for a stream that never started
+        // and the previously playing stream is killed.
+        if !core.playable_url(url) { fail .Unavailable }
         Engine.start()
         let bytes = std.bytes.of_str(url)
         Engine.play(bytes.view_of(), volume.to_i32())

@@ -23,8 +23,15 @@ pub fn state_path() -> str needs { std.sys.Env } {
     std.path.join(config_dir(), "state.json")
 }
 
-/// The compat playlist mpv's legacy script reads.
+/// The compat playlist mpv's legacy script reads. Honours `$XDG_CONFIG_HOME`
+/// like `config_dir()` (mpv itself reads `$XDG_CONFIG_HOME/mpv/`), so a probe
+/// run with a scratch XDG never overwrites the real playlist; unset, the path
+/// is the historical `$HOME/.config/mpv/radio.m3u`.
 pub fn mpv_playlist_path() -> str needs { std.sys.Env } {
+    let xdg = std.sys.Env.var("XDG_CONFIG_HOME")
+    if xdg is .Some(v) {
+        if v.len() > 0 { return std.path.join(v, "mpv/radio.m3u") }
+    }
     let home = std.sys.Env.var("HOME") ?? ""
     std.path.join(home, ".config/mpv/radio.m3u")
 }
@@ -32,9 +39,12 @@ pub fn mpv_playlist_path() -> str needs { std.sys.Env } {
 test "config paths follow XDG_CONFIG_HOME and HOME" {
     provide { std.sys.Env.Test } {
         std.sys.Env.Test.set("XDG_CONFIG_HOME", "/tmp/xdg")
-        assert favorites_path() == "/tmp/xdg/radiogo/favorites.json"
-        std.sys.Env.Test.unset("XDG_CONFIG_HOME")
         std.sys.Env.Test.set("HOME", "/tmp/home")
+        assert favorites_path() == "/tmp/xdg/radiogo/favorites.json"
+        // The mpv playlist follows XDG too, so a scratch-config probe can
+        // never overwrite the real ~/.config/mpv/radio.m3u.
+        assert mpv_playlist_path() == "/tmp/xdg/mpv/radio.m3u"
+        std.sys.Env.Test.unset("XDG_CONFIG_HOME")
         assert state_path() == "/tmp/home/.config/radiogo/state.json"
         assert mpv_playlist_path() == "/tmp/home/.config/mpv/radio.m3u"
     }

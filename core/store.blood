@@ -153,7 +153,7 @@ test "favorites round-trip and refresh the m3u playlist" {
         assert save_favorites(move list)
         let back = load_favorites()
         assert back.len() == 2 && back[0].name == "Radio 357"
-        assert std.sys.Fs.read_text("/home/.config/mpv/radio.m3u")? == "Radio 357 | https://x/357\nNowy Świat | https://x/nsw\n"
+        assert std.sys.Fs.read_text("/cfg/mpv/radio.m3u")? == "Radio 357 | https://x/357\nNowy Świat | https://x/nsw\n"
         let back2 = toggle_favorite(move back, s)
         assert back2.len() == 1 && back2[0].name == "Nowy Świat"
     }

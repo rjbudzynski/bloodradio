@@ -118,7 +118,7 @@ Both front-ends read and write the same files the Go radiogo app uses, so state 
 |---|---|
 | `$XDG_CONFIG_HOME/radiogo/favorites.json` | saved favorites |
 | `$XDG_CONFIG_HOME/radiogo/state.json` | volume, active tab, search query, sort, selected station, history |
-| `~/.config/mpv/radio.m3u` | compat playlist, rewritten on every favorites save |
+| `$XDG_CONFIG_HOME/mpv/radio.m3u` (default `~/.config/mpv/radio.m3u`) | compat playlist, rewritten on every favorites save |
 
 (`$XDG_CONFIG_HOME` defaults to `~/.config`.)
 

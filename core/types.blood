@@ -84,6 +84,14 @@ pub enum PlaybackError {
     Failed,
 }
 
+/// Whether `url` names a playable stream: non-empty with an http(s) scheme.
+/// `av.Live.play` enforces this before touching engine state, so an invalid
+/// URL fails without killing the current stream or recording history.
+pub fn playable_url(url: str) -> bool {
+    url.len() > 0
+        && (std.text.starts_with(url, "http://") || std.text.starts_with(url, "https://"))
+}
+
 /// The stream player. One stream at a time; starting a new stream stops the old one.
 pub service Player {
     fn play(url: str, volume: u64) fails { PlaybackError };
@@ -138,4 +146,13 @@ test "sort cycle and names" {
     assert sort_from_name("name") == .Name
     assert sort_from_name("unknown") == .Votes
     assert sort_next(.Name) == .Votes
+}
+
+test "only http(s) stream urls are playable" {
+    assert playable_url("https://example.com/stream.mp3")
+    assert playable_url("http://example.com:8000/live")
+    assert !playable_url("")
+    assert !playable_url("ftp://example.com/stream")
+    assert !playable_url("example.com/stream.mp3")
+    assert !playable_url("HTTP://example.com/stream")
 }
