@@ -82,10 +82,12 @@ dependencies.
 
 ### Desktop window
 
-Type in **Search** (searches after a short debounce), click a station in the list, then
-**Play** / **Pause**, **Vol +** / **Vol −**, **☆ Favorite**; **Sort** cycles the order and the
-**Browse** / **Favorites** buttons switch the list. Recently played entries appear under the
-controls.
+Type in the **Search** field (searches after a short debounce), click a station in the list
+(selected row is filled with the accent colour), then use **Play**, **Pause/Resume**,
+**☆/★ Favorite** and the volume slider; **Sort** cycles the order and the **Browse** /
+**Favorites** pill tabs switch the list. Recently played entries appear under the controls.
+All controls are `ui.kit` buttons (visible surface, border, hover/press states) rather than bare
+text; the window leaves 46 pt above the header for the traffic lights.
 
 ## Files
 
@@ -127,7 +129,8 @@ Both front-ends read and write the same files the Go radiogo app uses, so state 
 - **`.app` bundling is not built into Blood**: `scripts/bundle.sh` in this repo does it for
   macOS (Info.plist, icon, ad-hoc or Developer ID signature); notarization is the manual
   `notarytool` step above, and there is no DMG/installer tooling.
-- **GUI niceties**: the volume control is buttons rather than a slider, and no URL/hyperlink
-  widget (homepage is shown as text).
+- **GUI niceties**: the window uses `ui.kit` widgets (themed buttons, pill tabs, slider) and
+  leaves 46 pt at the top for the traffic lights, because `ui` windows are full-size-content with
+  a transparent titlebar; there is no URL/hyperlink widget (the homepage is shown as text).
 - Status can read `loading` for a while on slow streams before it flips to `playing`.
 - Blood is pre-alpha: expect API changes between compiler releases.

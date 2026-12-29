@@ -13,6 +13,7 @@ pub enum Msg {
     SearchNow,
     VolumeUp,
     VolumeDown,
+    Volume(f32),
 }
 
 fn sort_label(s: core.Sort) -> str {
@@ -68,43 +69,83 @@ fn history_text(s: State) -> str {
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
+    let th = ui.tokens.Theme.Dark
+    let root = v.style(ui.Style {
+        bg: .Some(t.bg)
+        pad: ui.Insets { left: 16.0, top: 46.0, right: 16.0, bottom: 14.0, specified: true }
+    })
+    let header_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let card_st = v.style(ui.Style {
+        bg: .Some(t.surface)
+        border_w: 1.0
+        border: .Some(t.border)
+        radius: 10.0
+        pad: ui.Insets.all(14.0)
+    })
+    let field_st = v.style(ui.Style {
+        bg: .Some(t.surface)
+        border_w: 1.0
+        border: .Some(t.border)
+        radius: 7.0
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    let msg_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(t.accent) })
     v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
-        v.text("head", "bloodradio   ${head_line(s)}", ui.StyleId.none())
-        v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
-            v.field("search", "Search", s.query.clone(), ui.FieldSpec {}, { move q => .Search(q) })
-            v.button("sort", "Sort: ${sort_label(s.sort)}", .CycleSort)
-            v.button("browse", "Browse (${s.stations.len()})", .Tab(0))
-            v.button("favs", "Favorites (${s.favorites.len()})", .Tab(1))
-            v.button("reload", "Reload", .Reload)
-        }
-        v.row("main", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
-            v.scroll("list", ui.Box { gap: 4.0 }, { mut v =>
+        v.text("head", "bloodradio   ${head_line(s)}", header_st)
+        v.row("toolbar", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+            v.field("search", "Search", s.query.clone(), ui.FieldSpec { style: field_st }, { move q => .Search(q) })
+            v.col("sortbox", ui.Box { w: .Hug }, { mut v =>
+                ui.kit.button(mut v, "sort", "Sort: ${sort_label(s.sort)}", ui.kit.ButtonStyle { kind: .Secondary }, th, .CycleSort)
+            })
+            ui.kit.tabs(mut v, "tabs", ["Browse (${s.stations.len()})", "Favorites (${s.favorites.len()})"], s.tab, .Pill, th, { i => .Tab(i) })
+            ui.kit.button(mut v, "reload", "Reload", ui.kit.ButtonStyle { kind: .Secondary }, th, .Reload)
+        })
+        v.row("main", ui.Box { h: .Fill, gap: 16.0 }, { mut v =>
+            v.scroll("list", ui.Box { gap: 2.0, w: .Fixed { pt: 400.0 } }, { mut v =>
                 let i: u64 = 0
                 let total = list_len(s)
                 while i < total {
                     if station_at(s, i) is .Some(st) {
-                        let mark = if i == s.sel { "▸ " } else { "  " }
-                        v.button("st${i}", "${mark}${st.name}", .Select(i))
+                        let kind: ui.kit.ButtonKind = if i == s.sel { .Primary } else { .Ghost }
+                        ui.kit.button(
+                            mut v,
+                            "st${i}",
+                            "${st.name}   ${st.codec} ${st.bitrate}k",
+                            ui.kit.ButtonStyle { kind, size: .Sm, fill: true },
+                            th,
+                            .Select(i),
+                        )
                     }
                     i += 1
                 }
             })
-            v.col("right", ui.Box { gap: 8.0, w: .Fill }, { mut v =>
-                v.text("details", details(s), ui.StyleId.none())
-                v.row("controls", ui.Box { gap: 8.0 }, { mut v =>
-                    v.button("play", "Play", .Play)
-                    v.button("pause", if s.status == .Paused { "Resume" } else { "Pause" }, .Pause)
-                    v.button("volup", "Vol +", .VolumeUp)
-                    v.button("voldn", "Vol −", .VolumeDown)
-                    v.button("fav", fav_label(s), .ToggleFav)
+            v.col("right", ui.Box { h: .Fill, gap: 12.0 }, { mut v =>
+                v.col("card", ui.Box { style: card_st, gap: 10.0 }, { mut v =>
+                    v.text("details", details(s), muted_st)
+                    v.row("controls", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+                        ui.kit.button(mut v, "play", "Play", ui.kit.ButtonStyle { kind: .Primary }, th, .Play)
+                        let pause_label = if s.status == .Paused { "Resume" } else { "Pause" }
+                        ui.kit.button(mut v, "pause", pause_label, ui.kit.ButtonStyle { kind: .Secondary }, th, .Pause)
+                        ui.kit.button(mut v, "fav", fav_label(s), ui.kit.ButtonStyle { kind: .Secondary }, th, .ToggleFav)
+                        ui.kit.slider(
+                            mut v,
+                            "volume",
+                            "Volume ${s.volume}",
+                            s.volume.to_f32(),
+                            ui.kit.SliderSpec { max: 100.0, step: 1.0, width: 140.0 },
+                            th,
+                            { f => .Volume(f) },
+                        )
+                    })
                 })
-                v.text("now", "Volume ${s.volume}", ui.StyleId.none())
-                v.text("history-head", "Recently played", ui.StyleId.none())
-                v.text("history", history_text(s), ui.StyleId.none())
+                v.text("history-head", "Recently played", header_st)
+                v.text("history", history_text(s), muted_st)
             })
+        })
+        if s.message.len() > 0 {
+            v.text("msg", s.message.clone(), msg_st)
         }
-        v.text("msg", s.message.clone(), ui.StyleId.none())
     }
 }
 
@@ -139,6 +180,12 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .SearchNow => refresh(mut s),
         .VolumeUp => bump_volume(mut s, 5),
         .VolumeDown => bump_volume(mut s, -5),
+        .Volume(f) => {
+            let iv = if f < 0.0 { 0u64 } else if f > 100.0 { 100u64 } else { f.to_u64() }
+            s.volume = iv
+            core.Player.set_volume(iv)
+            s.dirty = true
+        },
     }
     move cmds
 }
