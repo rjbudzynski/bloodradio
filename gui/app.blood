@@ -1,71 +1,42 @@
 namespace gui
 
-/// Everything the window shows and persists.
+/// Everything the window shows and persists: shared state plus GUI-only
+/// fields (status line, poll-chain flag, message, dirty flag).
 pub struct State {
-    pub tab: u64 = 0,
-    pub stations: Vec<core.Station> = [],
-    pub favorites: Vec<core.Station> = [],
-    pub sel: u64 = 0,
-    pub query: str = "",
-    pub sort: core.Sort = .Votes,
-    pub volume: u64 = 70,
+    pub sh: core.Shared = core.Shared {},
     pub status: core.Playback = .Idle,
-    pub title: str = "",
-    pub now_station: str = "",
-    pub playing: core.Station = core.Station {},
     pub ticking: bool = false,
-    pub history: Vec<core.RecentEntry> = [],
     pub message: str = "",
     pub dirty: bool = false,
 }
 
 pub fn State.new() -> State {
-    State {
-        tab: 0, stations: [], favorites: [], sel: 0, query: "", sort: .Votes,
-        volume: 70, status: .Idle, title: "", now_station: "", playing: core.Station {},
-        ticking: false, history: [], message: "", dirty: false,
-    }
+    State { sh: core.Shared {}, status: .Idle, ticking: false, message: "", dirty: false }
 }
 
 pub fn list_len(s: State) -> u64 {
-    if s.tab == 0 { s.stations.len() } else { s.favorites.len() }
+    core.list_len(s.sh)
 }
 
 pub fn station_at(s: State, i: u64) -> Option<core.Station> {
-    if s.tab == 0 { s.stations.get_cloned(i) } else { s.favorites.get_cloned(i) }
+    core.station_at(s.sh, i)
 }
 
 pub fn selected(s: State) -> Option<core.Station> {
-    station_at(s, s.sel)
+    core.selected(s.sh)
 }
 
 /// The station the right-hand panel describes: what is playing, else what is selected.
 pub fn panel_station(s: State) -> Option<core.Station> {
-    if s.now_station.len() > 0 { .Some(s.playing.clone()) } else { selected(s) }
-}
-
-pub fn status_label(p: core.Playback) -> str {
-    match p {
-        .Idle => "idle",
-        .Loading => "loading",
-        .Playing => "playing",
-        .Paused => "paused",
-        .Failed => "failed",
-    }
+    core.panel_station(s.sh)
 }
 
 /// Reloads the browse list for the current query and sort.
 pub fn refresh(mut s: State) -> () needs { http.Client } {
-    let opts = core.SearchOptions {
-        name: s.query.clone(),
-        order: core.sort_name(s.sort).clone(),
-        reverse: true,
-        limit: 40,
-    }
-    match try { core.search(opts)? } {
+    match try { core.search(core.browse_options(s.sh))? } {
         .Ok(xs) => {
-            s.stations = xs
-            s.sel = 0
+            s.sh.stations = xs
+            s.sh.sel = 0
             s.message = ""
         },
         .Err(e) => {
@@ -77,41 +48,29 @@ pub fn refresh(mut s: State) -> () needs { http.Client } {
 
 pub fn play_selected(mut s: State) -> () needs { core.Player, std.sys.Clock } {
     if selected(s) is .Some(st) {
-        match try { core.Player.play(st.url_resolved.clone(), s.volume)? } {
-            .Ok(()) => {
-                s.now_station = st.name.clone()
-                s.playing = st.clone()
-                s.title = ""
-                s.status = .Loading
-                s.message = ""
-                s.history = core.record_station_switch(
-                    std.mem.take(mut s.history),
-                    st.name.clone(),
-                    core.now_rfc3339(),
-                    core.clock_label(std.sys.Clock.wall()),
-                )
-                s.dirty = true
-            },
-            .Err(e) => {
-                let _ = e
-                s.message = "playback unavailable"
-            },
+        if core.play_station(mut s.sh, st) {
+            s.status = .Loading
+            s.message = ""
+            s.dirty = true
+        } else {
+            s.message = "playback unavailable"
         }
     }
 }
 
 pub fn bump_volume(mut s: State, delta: i64) -> () needs { core.Player } {
-    let v = s.volume.to_i64() + delta
-    if v < 0 { s.volume = 0 } else if v > 100 { s.volume = 100 } else { s.volume = v.to_u64() }
-    core.Player.set_volume(s.volume)
+    s.sh.volume = core.bumped_volume(s.sh.volume, delta)
+    core.Player.set_volume(s.sh.volume)
     s.dirty = true
 }
 
+/// Favorite acts on the selected station — the same target as Play (see
+/// README); the panel on the right still describes the playing station.
 pub fn toggle_favorite(mut s: State) -> () needs { std.sys.Fs, std.sys.Env } {
-    if panel_station(s) is .Some(st) {
-        let favs = std.mem.take(mut s.favorites)
-        s.favorites = core.toggle_favorite(favs, st)
-        if core.save_favorites(s.favorites.clone()) {
+    if selected(s) is .Some(st) {
+        let (next, ok) = core.toggle_and_save_favorite(std.mem.take(mut s.sh.favorites), st)
+        s.sh.favorites = next
+        if ok {
             s.message = ""
         } else {
             s.message = "could not save favorites"
@@ -120,23 +79,10 @@ pub fn toggle_favorite(mut s: State) -> () needs { std.sys.Fs, std.sys.Env } {
     }
 }
 
-/// Saves state.json with the persisted fields; returns false (and does not claim
-/// success) when the write fails, so callers can surface it via `message`.
+/// Saves state.json; returns false (and does not claim success) when the
+/// write fails, so callers can surface it via `message`.
 pub fn persist(mut s: State) -> bool needs { std.sys.Fs, std.sys.Env } {
-    let selected_ref = core.StationRef { uuid: "", url: "" }
-    if selected(s) is .Some(st) {
-        selected_ref.uuid = st.stationuuid.clone()
-        selected_ref.url = st.url_resolved.clone()
-    }
-    let st = core.State {
-        volume: s.volume,
-        active_tab: s.tab,
-        search_query: s.query.clone(),
-        browse_sort: core.sort_name(s.sort).clone(),
-        selected_station: selected_ref,
-        recent_history: s.history.clone(),
-    }
-    if core.save_state(st) {
+    if core.persist_state(s.sh) {
         return true
     }
     s.message = "could not save state"
@@ -144,51 +90,21 @@ pub fn persist(mut s: State) -> bool needs { std.sys.Fs, std.sys.Env } {
 }
 
 pub fn init(mut s: State) -> () needs { std.sys.Fs, std.sys.Env, http.Client } {
-    s.favorites = core.load_favorites()
     let saved = core.load_state()
-    s.volume = saved.volume
-    s.sort = core.sort_from_name(saved.browse_sort)
-    s.query = saved.search_query.clone()
-    s.tab = saved.active_tab
-    if s.tab > 1 { s.tab = 1 }
-    s.history = saved.recent_history.clone()
+    core.load_saved(mut s.sh)
+    if s.sh.tab > 1 { s.sh.tab = 1 }
     refresh(mut s)
-    if s.tab == 0 {
-        if core.index_of_station(s.stations.view_of(), saved.selected_station.clone()) is .Some(i) { s.sel = i }
-    } else {
-        if core.index_of_station(s.favorites.view_of(), saved.selected_station.clone()) is .Some(i) { s.sel = i }
-    }
+    core.restore_selection(mut s.sh, saved)
 }
 
 /// Polls the player, records a new ICY title and saves when something changed.
 pub fn poll(mut s: State) -> () needs { core.Player, std.sys.Clock, std.sys.Fs, std.sys.Env } {
     s.status = core.Player.status()
-    let t = core.Player.title()
-    if t.len() > 0 && t != s.title {
-        s.title = t.clone()
-        if s.now_station.len() > 0 {
-            s.history = core.record_track(
-                std.mem.take(mut s.history),
-                s.now_station.clone(),
-                t.clone(),
-                core.now_rfc3339(),
-                core.clock_label(std.sys.Clock.wall()),
-            )
-            s.dirty = true
-        }
+    if core.record_new_track(mut s.sh, core.Player.title()) {
+        s.dirty = true
     }
     if s.dirty {
         persist(mut s)
         s.dirty = false
-    }
-}
-
-pub fn history_label(entry: core.RecentEntry) -> str {
-    let label = entry.label.clone()
-    if label.len() == 0 && entry.time.len() >= 16 { label = entry.time[11..16].clone() }
-    if entry.track_title.len() > 0 {
-        "${label} ♪ ${entry.track_title}"
-    } else {
-        "${label} → ${entry.station_name}"
     }
 }

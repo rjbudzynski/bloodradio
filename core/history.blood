@@ -106,6 +106,23 @@ pub fn now_rfc3339() -> str needs { std.sys.Clock } {
     std.time.format_rfc3339(std.sys.Clock.wall())
 }
 
+/// "HH:MM ♪ title" or "HH:MM → station" for one history row. The local civil
+/// time is preferred; an unparseable stored `time` falls back to the HH:MM
+/// slice of the RFC3339 string, then the stored label.
+pub fn history_label(entry: RecentEntry) -> str needs { std.sys.Clock } {
+    let label = entry.label.clone()
+    if label.len() == 0 && entry.time.len() >= 16 { label = entry.time[11..16].clone() }
+    match try { std.time.parse_rfc3339(entry.time)? } {
+        .Ok(ts) => label = std.time.format_civil(std.time.local(ts) ?? std.time.utc(ts), "%H:%M"),
+        .Err(e) => { let _ = e },
+    }
+    if entry.track_title.len() > 0 {
+        "${label} ♪ ${entry.track_title}"
+    } else {
+        "${label} → ${entry.station_name}"
+    }
+}
+
 test "station banners are recognised and tracks are not" {
     assert is_station_banner("Radio Nowy Świat - Pion i poziom!", "Radio Nowy Świat 256k")
     assert is_station_banner("RADIO NOWY SWIAT", "Radio Nowy Świat")

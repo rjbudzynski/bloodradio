@@ -26,20 +26,20 @@ fn sort_label(s: core.Sort) -> str {
 }
 
 fn head_line(s: State) -> str {
-    let station = s.now_station.clone()
+    let station = s.sh.now_station.clone()
     if station.len() == 0 { station = "(nothing playing)" }
-    let title = s.title.clone()
+    let title = s.sh.title.clone()
     if title.len() > 0 {
-        "[${status_label(s.status)}] ${station} — ${title}"
+        "[${core.status_label(s.status)}] ${station} — ${title}"
     } else {
-        "[${status_label(s.status)}] ${station}"
+        "[${core.status_label(s.status)}] ${station}"
     }
 }
 
 fn details(s: State) -> str {
     match panel_station(s) {
         .Some(st) => {
-            let head = if s.now_station.len() > 0 { "Now playing" } else { "Selected" }
+            let head = if s.sh.now_station.len() > 0 { "Now playing" } else { "Selected" }
             let out = "${head}: ${st.name}\n${st.country}"
             if st.language.len() > 0 { out.push(" · ${st.language}") }
             if st.codec.len() > 0 { out.push(" · ${st.codec} ${st.bitrate}k") }
@@ -51,25 +51,27 @@ fn details(s: State) -> str {
     }
 }
 
+/// Favorite toggles the selected station (same target as Play); the panel
+/// still describes the playing station.
 fn fav_label(s: State) -> str {
-    match panel_station(s) {
-        .Some(st) => if core.is_favorite(s.favorites.view_of(), st) { "★ Favorite" } else { "☆ Favorite" },
+    match selected(s) {
+        .Some(st) => if core.is_favorite(s.sh.favorites.view_of(), st) { "★ Favorite" } else { "☆ Favorite" },
         .None => "☆ Favorite",
     }
 }
 
-fn history_text(s: State) -> str {
+fn history_text(s: State) -> str needs { std.sys.Clock } {
     let out = ""
     let h: u64 = 0
-    while h < s.history.len() && h < 8 {
-        out.push(history_label(s.history[h]))
+    while h < s.sh.history.len() && h < 8 {
+        out.push(core.history_label(s.sh.history[h]))
         out.push("\n")
         h += 1
     }
     out
 }
 
-pub fn draw(s: State, mut v: ui.View<Msg>) {
+pub fn draw(s: State, mut v: ui.View<Msg>) needs { std.sys.Clock } {
     let t = ui.Theme.dark()
     let th = ui.tokens.Theme.Dark
     let root = v.style(ui.Style {
@@ -97,8 +99,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         v.text("head", "bloodradio   ${head_line(s)}", header_st)
         v.row("toolbar", ui.Box { gap: 8.0, align: .Center }, { mut v =>
             v.stack("searchwrap", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 } }) { mut v =>
-                v.field("search", "Search", s.query.clone(), ui.FieldSpec { style: field_st, w: .Fill, h: .Fixed { pt: 34.0 } }, { move q => .Search(q) })
-                if s.query.len() > 0 {
+                v.field("search", "Search", s.sh.query.clone(), ui.FieldSpec { style: field_st, w: .Fill, h: .Fixed { pt: 34.0 } }, { move q => .Search(q) })
+                if s.sh.query.len() > 0 {
                     let clearwrap_st = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: 3.0, bottom: 0.0, specified: true } })
                     v.row("clearwrap", ui.Box { style: clearwrap_st, w: .Fill, h: .Fill, justify: .End, align: .Center }) { mut v =>
                         ui.kit.icon_button(mut v, "clear", "Clear search", "xmark", .Sm, .Ghost, th, .ClearSearch)
@@ -106,9 +108,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 }
             }
             v.col("sortbox", ui.Box { w: .Hug }, { mut v =>
-                ui.kit.button(mut v, "sort", "Sort: ${sort_label(s.sort)}", ui.kit.ButtonStyle { kind: .Secondary }, th, .CycleSort)
+                ui.kit.button(mut v, "sort", "Sort: ${sort_label(s.sh.sort)}", ui.kit.ButtonStyle { kind: .Secondary }, th, .CycleSort)
             })
-            ui.kit.tabs(mut v, "tabs", ["Browse (${s.stations.len()})", "Favorites (${s.favorites.len()})"], s.tab, .Pill, th, { i => .Tab(i) })
+            ui.kit.tabs(mut v, "tabs", ["Browse (${s.sh.stations.len()})", "Favorites (${s.sh.favorites.len()})"], s.sh.tab, .Pill, th, { i => .Tab(i) })
             ui.kit.button(mut v, "reload", "Reload", ui.kit.ButtonStyle { kind: .Secondary }, th, .Reload)
         })
         v.row("main", ui.Box { h: .Fill, gap: 16.0 }, { mut v =>
@@ -117,7 +119,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let total = list_len(s)
                 while i < total {
                     if station_at(s, i) is .Some(st) {
-                        let kind: ui.kit.ButtonKind = if i == s.sel { .Primary } else { .Ghost }
+                        let kind: ui.kit.ButtonKind = if i == s.sh.sel { .Primary } else { .Ghost }
                         ui.kit.button(
                             mut v,
                             "st${i}",
@@ -141,8 +143,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         ui.kit.slider(
                             mut v,
                             "volume",
-                            "Volume ${s.volume}",
-                            s.volume.to_f32(),
+                            "Volume ${s.sh.volume}",
+                            s.sh.volume.to_f32(),
                             ui.kit.SliderSpec { max: 100.0, step: 1.0, width: 140.0 },
                             th,
                             { f => .Volume(f) },
@@ -172,7 +174,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             cmds.after(std.time.millis(400), .Tick)
         },
         .Select(i) => {
-            s.sel = i
+            s.sh.sel = i
             persist(mut s)
         },
         .Play => play_selected(mut s),
@@ -182,18 +184,18 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         },
         .ToggleFav => toggle_favorite(mut s),
         .Tab(t) => {
-            s.tab = t
-            s.sel = 0
+            s.sh.tab = t
+            s.sh.sel = 0
             persist(mut s)
         },
         .CycleSort => {
-            s.sort = core.sort_next(s.sort)
+            s.sh.sort = core.sort_next(s.sh.sort)
             refresh(mut s)
             persist(mut s)
         },
         .Reload => refresh(mut s),
         .Search(q) => {
-            s.query = q
+            s.sh.query = q
             cmds.after(std.time.millis(600), .SearchNow)
         },
         .SearchNow => {
@@ -201,15 +203,15 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             persist(mut s)
         },
         .ClearSearch => {
-            s.query = ""
+            s.sh.query = ""
             refresh(mut s)
             persist(mut s)
         },
         .VolumeUp => bump_volume(mut s, 5),
         .VolumeDown => bump_volume(mut s, -5),
         .Volume(f) => {
-            let iv = if f < 0.0 { 0u64 } else if f > 100.0 { 100u64 } else { f.to_u64() }
-            s.volume = iv
+            let iv = core.volume_from_slider(f)
+            s.sh.volume = iv
             core.Player.set_volume(iv)
             persist(mut s)
         },

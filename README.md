@@ -104,8 +104,9 @@ list. Recently played entries appear under the controls. All controls are `ui.ki
 header for the traffic lights.
 
 The panel on the right describes the station **currently playing** (heading `Now playing: …`);
-before playback starts it shows the station selected in the list (heading `Selected: …`), and
-the **Favorite** button acts on whichever station the panel describes. The header reflects the
+before playback starts it shows the station selected in the list (heading `Selected: …`).
+**Play** and **☆/★ Favorite** both act on the station **selected in the list** (the same target
+rule as the terminal UI's Enter/`f`) — the panel is display-only. The header reflects the
 player's state (`idle` / `loading` / `playing` / `paused` / `failed`) plus the current ICY
 title; a 400 ms `ui.Cmds.after` poll chain starts with the first UI message and repolls the
 player, records new tracks and saves state.

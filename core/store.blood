@@ -223,6 +223,166 @@ test "undecodable favorites are backed up before the next save overwrites them" 
     }
 }
 
+/// Applies a fresh ICY title from the engine to the shared state: updates the
+/// displayed title and, when a station is playing, records a history row.
+/// Returns whether a new row was recorded (callers mark dirty and persist).
+/// Mirrors the old front-end poll semantics exactly.
+pub fn record_new_track(mut s: Shared, title: str) -> bool needs { std.sys.Clock } {
+    if title.len() == 0 || title == s.title { return false }
+    s.title = title.clone()
+    if s.now_station.len() == 0 { return false }
+    let before = s.history.len()
+    s.history = record_track(
+        std.mem.take(mut s.history),
+        s.now_station,
+        title,
+        now_rfc3339(),
+        clock_label(std.sys.Clock.wall()),
+    )
+    s.history.len() != before
+}
+
+/// Applies a station switch to `s` (playing station, cleared title, history
+/// switch row). Called by front-ends only after `Player.play` succeeded, so
+/// an unplayable station never lands in history.
+pub fn note_station_switch(mut s: Shared, station: Station) -> () needs { std.sys.Clock } {
+    s.now_station = station.name.clone()
+    s.playing = station.clone()
+    s.title = ""
+    s.history = record_station_switch(
+        std.mem.take(mut s.history),
+        station.name,
+        now_rfc3339(),
+        clock_label(std.sys.Clock.wall()),
+    )
+}
+
+/// Everything the two front-ends share: list, selection, playback bookkeeping
+/// and history. Display-only fields (status, ticking, message, dirty) stay in
+/// each front-end's own State, which embeds this as `sh`.
+pub struct Shared {
+    pub tab: u64 = 0,
+    pub stations: Vec<Station> = [],
+    pub favorites: Vec<Station> = [],
+    pub sel: u64 = 0,
+    pub query: str = "",
+    pub sort: Sort = .Votes,
+    pub volume: u64 = 70,
+    pub title: str = "",
+    pub now_station: str = "",
+    pub playing: Station = Station {},
+    pub history: Vec<RecentEntry> = [],
+}
+
+pub fn Shared.new() -> Shared {
+    Shared {
+        tab: 0, stations: [], favorites: [], sel: 0, query: "", sort: .Votes,
+        volume: 70, title: "", now_station: "", playing: Station {},
+        history: [],
+    }
+}
+
+/// How many rows the active tab lists. (Tab 2 is the terminal's Help screen;
+/// the GUI clamps its tab to 0..=1 in its init.)
+pub fn list_len(s: Shared) -> u64 {
+    if s.tab == 0 { s.stations.len() } else if s.tab == 1 { s.favorites.len() } else { 0 }
+}
+
+/// A copy of the station at `i` on the active tab.
+pub fn station_at(s: Shared, i: u64) -> Option<Station> {
+    if s.tab == 0 { s.stations.get_cloned(i) } else if s.tab == 1 { s.favorites.get_cloned(i) } else { .None }
+}
+
+/// A copy of the selected station on the active tab.
+pub fn selected(s: Shared) -> Option<Station> {
+    station_at(s, s.sel)
+}
+
+/// The station the right-hand panel describes: what is playing, else what is
+/// selected. (Play/Favorite act on the *selected* station — see README.)
+pub fn panel_station(s: Shared) -> Option<Station> {
+    if s.now_station.len() > 0 { .Some(s.playing.clone()) } else { selected(s) }
+}
+
+/// The persisted `state.json` contents for `s`.
+pub fn snapshot(s: Shared) -> State {
+    let selected_ref = StationRef { uuid: "", url: "" }
+    if selected(s) is .Some(st) {
+        selected_ref.uuid = st.stationuuid.clone()
+        selected_ref.url = st.url_resolved.clone()
+    }
+    State {
+        volume: s.volume,
+        active_tab: s.tab,
+        search_query: s.query.clone(),
+        browse_sort: sort_name(s.sort).clone(),
+        selected_station: selected_ref,
+        recent_history: s.history.clone(),
+    }
+}
+
+/// Loads favorites and saved state into `s` (volume/tab/query/sort/history),
+/// without fetching the browse list — front-ends refresh afterwards, then
+/// restore the saved selection with `restore_selection`.
+pub fn load_saved(mut s: Shared) -> () needs { std.sys.Fs, std.sys.Env } {
+    let saved = load_state()
+    s.favorites = load_favorites()
+    s.volume = saved.volume
+    s.sort = sort_from_name(saved.browse_sort)
+    s.query = saved.search_query.clone()
+    s.tab = saved.active_tab
+    s.history = saved.recent_history.clone()
+}
+
+/// Restores `sel` to the station `saved` names, on the tab `s` is showing.
+/// Falls back to row 0 when the station is not in the current list.
+pub fn restore_selection(mut s: Shared, saved: State) -> () {
+    if s.tab == 0 {
+        if index_of_station(s.stations.view_of(), saved.selected_station) is .Some(i) { s.sel = i }
+    } else if s.tab == 1 {
+        if index_of_station(s.favorites.view_of(), saved.selected_station) is .Some(i) { s.sel = i }
+    }
+}
+
+/// The browse search both front-ends run for the current query and sort.
+pub fn browse_options(s: Shared) -> SearchOptions {
+    SearchOptions {
+        name: s.query.clone(),
+        order: sort_name(s.sort).clone(),
+        reverse: true,
+        limit: 40,
+    }
+}
+
+/// Saves `snapshot(s)`; returns false when the write fails.
+pub fn persist_state(s: Shared) -> bool needs { std.sys.Fs, std.sys.Env } {
+    save_state(snapshot(s))
+}
+
+/// Toggles `station` in `favorites`, saves, and returns the new list plus
+/// whether the save succeeded (front-ends map that to their message).
+pub fn toggle_and_save_favorite(move favorites: Vec<Station>, station: Station) -> (Vec<Station>, bool) needs { std.sys.Fs, std.sys.Env } {
+    let next = toggle_favorite(move favorites, station)
+    let ok = save_favorites(next.clone())
+    (next, ok)
+}
+
+/// Plays `station` at `s.volume` and, on success, notes the switch in history.
+/// Returns whether playback started (false → caller shows "playback
+/// unavailable" and leaves the rest of its state untouched).
+pub fn play_station(mut s: Shared, station: Station) -> bool needs { Player, std.sys.Clock } {
+    match try { Player.play(station.url_resolved, s.volume)? } {
+        .Ok(()) => {
+            note_station_switch(mut s, station)
+            true
+        },
+        .Err(e) => {
+            let _ = e
+            false
+        },
+    }
+}
+
 test "undecodable state is backed up and loads as defaults" {
     provide { std.sys.MemFs, std.sys.Env.Test } {
         std.sys.Env.Test.set("XDG_CONFIG_HOME", "/cfg")
@@ -236,5 +396,107 @@ test "undecodable state is backed up and loads as defaults" {
         // A subsequent save recreates state.json; the backup survives untouched.
         assert save_state(State.new())
         assert std.sys.Fs.read_text("/cfg/radiogo/state.json.bak")? == "{broken"
+    }
+}
+
+test "volume helpers clamp to 0..=100" {
+    assert bumped_volume(70, 5) == 75
+    assert bumped_volume(98, 5) == 100
+    assert bumped_volume(2, -5) == 0
+    assert bumped_volume(70, -100) == 0
+    assert volume_from_slider(55.9) == 55
+    assert volume_from_slider(-1.0) == 0
+    assert volume_from_slider(101.0) == 100
+}
+
+test "status labels cover every playback state" {
+    assert status_label(.Idle) == "idle"
+    assert status_label(.Loading) == "loading"
+    assert status_label(.Playing) == "playing"
+    assert status_label(.Paused) == "paused"
+    assert status_label(.Failed) == "failed"
+}
+
+test "snapshot maps the shared state to persisted fields" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/cfg")
+        let s = Shared.new()
+        s.volume = 42
+        s.tab = 1
+        s.query = "jazz"
+        s.sort = .Bitrate
+        s.favorites.push(Station { stationuuid: "u1", url_resolved: "https://x/1" })
+        s.favorites.push(Station { stationuuid: "u2", url_resolved: "https://x/2" })
+        s.sel = 1
+        let snap = snapshot(s)
+        assert snap.volume == 42 && snap.active_tab == 1
+        assert snap.search_query == "jazz" && snap.browse_sort == "bitrate"
+        assert snap.selected_station.uuid == "u2" && snap.selected_station.url == "https://x/2"
+        assert snap.recent_history.len() == 0
+        // Empty list: selected_station stays empty, never traps.
+        let empty = snapshot(Shared.new())
+        assert empty.selected_station.uuid == "" && empty.selected_station.url == ""
+    }
+}
+
+test "browse options carry query, sort and the default limit" {
+    let s = Shared.new()
+    s.query = "nowy"
+    s.sort = .Name
+    let opts = browse_options(s)
+    assert opts.name == "nowy" && opts.order == "name" && opts.reverse && opts.limit == 40
+}
+
+test "record_new_track records a switch row once and dedupes repeats" {
+    provide { std.sys.Clock.Fixed } {
+        let s = Shared.new()
+        s.now_station = "Radio 357"
+        assert record_new_track(mut s, "Song A")
+        assert s.title == "Song A" && s.history.len() == 1 && s.history[0].track_title == "Song A"
+        assert !record_new_track(mut s, "Song A")
+        assert s.history.len() == 1
+        // Station banner: title updates for display, but no row is recorded.
+        assert !record_new_track(mut s, "Radio 357 - zapraszamy")
+        assert s.title == "Radio 357 - zapraszamy" && s.history.len() == 1
+        // Empty title: display untouched.
+        assert !record_new_track(mut s, "")
+        assert s.title == "Radio 357 - zapraszamy"
+    }
+}
+
+test "note_station_switch sets the playing station and records once" {
+    provide { std.sys.Clock.Fixed } {
+        let s = Shared.new()
+        s.title = "old"
+        let st = Station { name: "Radio 357", url_resolved: "https://x/357" }
+        note_station_switch(mut s, st)
+        assert s.now_station == "Radio 357" && s.playing.name == "Radio 357" && s.title == ""
+        assert s.history.len() == 1 && s.history[0].track_title == ""
+        note_station_switch(mut s, st)
+        assert s.history.len() == 1
+    }
+}
+
+test "load_saved + restore_selection round-trip the saved state" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/cfg")
+        std.sys.Env.Test.set("HOME", "/home")
+        let favs: Vec<Station> = []
+        let favs = toggle_favorite(move favs, Station { stationuuid: "u1", name: "A", url_resolved: "https://x/1" })
+        let favs = toggle_favorite(move favs, Station { stationuuid: "u2", name: "B", url_resolved: "https://x/2" })
+        assert save_favorites(move favs)
+        let saved = State.new()
+        saved.volume = 33
+        saved.active_tab = 1
+        saved.search_query = "jazz"
+        saved.browse_sort = "bitrate"
+        saved.selected_station = StationRef { uuid: "u2", url: "" }
+        assert save_state(saved)
+        let s = Shared.new()
+        load_saved(mut s)
+        assert s.volume == 33 && s.tab == 1 && s.query == "jazz" && s.sort == .Bitrate
+        assert s.favorites.len() == 2
+        restore_selection(mut s, saved)
+        assert s.sel == 1
     }
 }

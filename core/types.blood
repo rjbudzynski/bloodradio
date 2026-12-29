@@ -92,6 +92,28 @@ pub fn playable_url(url: str) -> bool {
         && (std.text.starts_with(url, "http://") || std.text.starts_with(url, "https://"))
 }
 
+/// The header glyph for a playback state (`idle` / `loading` / ...).
+pub fn status_label(p: Playback) -> str {
+    match p {
+        .Idle => "idle",
+        .Loading => "loading",
+        .Playing => "playing",
+        .Paused => "paused",
+        .Failed => "failed",
+    }
+}
+
+/// The volume after `delta`, clamped to 0..=100.
+pub fn bumped_volume(volume: u64, delta: i64) -> u64 {
+    let v = volume.to_i64() + delta
+    if v < 0 { 0 } else if v > 100 { 100 } else { v.to_u64() }
+}
+
+/// The volume slider position after moving to `f`, clamped to 0..=100.
+pub fn volume_from_slider(f: f32) -> u64 {
+    if f < 0.0 { 0u64 } else if f > 100.0 { 100u64 } else { f.to_u64() }
+}
+
 /// The stream player. One stream at a time; starting a new stream stops the old one.
 pub service Player {
     fn play(url: str, volume: u64) fails { PlaybackError };

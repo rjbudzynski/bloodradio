@@ -9,31 +9,25 @@ fn tabs_line(s: State) -> str {
     let i: u64 = 0
     while i < 3 {
         if i > 0 { out.push("  ") }
-        if i == s.tab { out.push("[${tab_name(i)}]") } else { out.push(" ${tab_name(i)} ") }
+        if i == s.sh.tab { out.push("[${tab_name(i)}]") } else { out.push(" ${tab_name(i)} ") }
         i += 1
     }
     out
 }
 
 fn now_line(s: State) -> str {
-    let station = s.now_station.clone()
+    let station = s.sh.now_station.clone()
     if station.len() == 0 { station = "(nothing playing)" }
-    let title = s.title.clone()
+    let title = s.sh.title.clone()
     if title.len() > 0 {
-        "[${status_label(s.status)}] ${station} — ${title}"
+        "[${core.status_label(s.status)}] ${station} — ${title}"
     } else {
-        "[${status_label(s.status)}] ${station}"
+        "[${core.status_label(s.status)}] ${station}"
     }
 }
 
-fn row_label(entry: core.RecentEntry) -> str {
-    let label = entry.label.clone()
-    if label.len() == 0 && entry.time.len() >= 16 { label = entry.time[11..16].clone() }
-    if entry.track_title.len() > 0 {
-        "  ${label} ♪ ${entry.track_title}"
-    } else {
-        "  ${label} → ${entry.station_name}"
-    }
+fn row_label(entry: core.RecentEntry) -> str needs { std.sys.Clock } {
+    "  ${core.history_label(entry)}"
 }
 
 fn info_lines(s: State) -> str {
@@ -73,11 +67,11 @@ pub fn on_key(mut s: State, ev: terminal.Event) -> tui.Action needs {
                     return .Redraw
                 }
                 if code == terminal.KEY_BACKSPACE {
-                    s.query = drop_last(s.query)
+                    s.sh.query = drop_last(s.sh.query)
                     return .Redraw
                 }
                 if code >= 32 && code < 127 {
-                    std.text.push_scalar(mut s.query, code)
+                    std.text.push_scalar(mut s.sh.query, code)
                     return .Redraw
                 }
                 return .None
@@ -87,18 +81,18 @@ pub fn on_key(mut s: State, ev: terminal.Event) -> tui.Action needs {
                 return .Quit
             }
             if code == terminal.KEY_TAB {
-                s.tab = (s.tab + 1) % 3
-                s.sel = 0
+                s.sh.tab = (s.sh.tab + 1) % 3
+                s.sh.sel = 0
                 persist(mut s)
                 return .Redraw
             }
-            if s.tab != 2 {
-                if (code == terminal.KEY_UP || code == 'k') && s.sel > 0 {
-                    s.sel -= 1
+            if s.sh.tab != 2 {
+                if (code == terminal.KEY_UP || code == 'k') && s.sh.sel > 0 {
+                    s.sh.sel -= 1
                     return .Redraw
                 }
-                if (code == terminal.KEY_DOWN || code == 'j') && s.sel + 1 < list_len(s) {
-                    s.sel += 1
+                if (code == terminal.KEY_DOWN || code == 'j') && s.sh.sel + 1 < list_len(s) {
+                    s.sh.sel += 1
                     return .Redraw
                 }
                 if code == terminal.KEY_ENTER {
@@ -123,11 +117,11 @@ pub fn on_key(mut s: State, ev: terminal.Event) -> tui.Action needs {
                 }
                 if code == '/' {
                     s.editing = true
-                    s.query = ""
+                    s.sh.query = ""
                     return .Redraw
                 }
                 if code == 's' {
-                    s.sort = core.sort_next(s.sort)
+                    s.sh.sort = core.sort_next(s.sh.sort)
                     refresh(mut s)
                     persist(mut s)
                     return .Redraw
@@ -150,16 +144,16 @@ pub fn on_event(mut s: State, ev: terminal.Event, bytes: [u8]) -> tui.Action nee
     on_key(mut s, ev)
 }
 
-pub fn draw(s: State, mut v: tui.View<Msg>) {
+pub fn draw(s: State, mut v: tui.View<Msg>) needs { std.sys.Clock } {
     v.col(tui.Box { padding: .all(1) }) { mut v =>
         v.text("bloodradio   ${now_line(s)}", .{ bold: true })
         v.text(tabs_line(s), .{ dim: true })
         if s.editing {
-            v.text("Search: ${s.query}_   (Enter to search, Esc to cancel)", .{ bold: true })
-        } else if s.query.len() > 0 {
-            v.text("Search: ${s.query}   (press / to edit)", .{ dim: true })
+            v.text("Search: ${s.sh.query}_   (Enter to search, Esc to cancel)", .{ bold: true })
+        } else if s.sh.query.len() > 0 {
+            v.text("Search: ${s.sh.query}   (press / to edit)", .{ dim: true })
         }
-        if s.tab == 2 {
+        if s.sh.tab == 2 {
             v.text("")
             v.text("  Tab     switch tab (Browse / Favorites / Help)")
             v.text("  j/k ↑/↓ move selection")
@@ -173,16 +167,16 @@ pub fn draw(s: State, mut v: tui.View<Msg>) {
             v.text("  q       quit")
         } else {
             let total = list_len(s)
-            let start = if s.sel >= 8 { s.sel - 8 } else { 0 }
+            let start = if s.sh.sel >= 8 { s.sh.sel - 8 } else { 0 }
             let end = if start + 16 < total { start + 16 } else { total }
             v.text("")
             let i = start
             while i < end {
                 match station_at(s, i) {
                     .Some(st) => {
-                        let mark = if i == s.sel { "▸ " } else { "  " }
+                        let mark = if i == s.sh.sel { "▸ " } else { "  " }
                         let line = "${mark}${st.name}  ${st.codec} ${st.bitrate}k"
-                        if i == s.sel {
+                        if i == s.sh.sel {
                             v.text(line, .{ bold: true })
                         } else {
                             v.text(line, .{})
@@ -204,8 +198,8 @@ pub fn draw(s: State, mut v: tui.View<Msg>) {
         v.text("", .{})
         v.text("  Recently played", .{ dim: true })
         let h: u64 = 0
-        while h < s.history.len() && h < 5 {
-            v.text(row_label(s.history[h]), .{ dim: true })
+        while h < s.sh.history.len() && h < 5 {
+            v.text(row_label(s.sh.history[h]), .{ dim: true })
             h += 1
         }
     }
