@@ -24,6 +24,32 @@ blood build gui.main  -o bin/bloodradio-gui         # desktop window
 
 `blood test core` runs the unit tests. `blood check` (workspace root) type-checks every member.
 
+### A double-clickable `.app`
+
+Blood emits a bare Mach-O, so the bundle is assembled by `scripts/bundle.sh` (Info.plist,
+icon, ad-hoc signature):
+
+```sh
+scripts/bundle.sh                       # -> dist/Bloodradio.app
+open dist/Bloodradio.app                # or double-click it in Finder
+```
+
+The script writes `Contents/Info.plist` (bundle id, version, `LSMinimumSystemVersion`,
+`NSHighResolutionCapable`, and `NSAppTransportSecurity → NSAllowsArbitraryLoadsForMedia`, which
+lets AVPlayer open the many plain `http://` radio streams — a bundle is subject to ATS, a bare
+binary is not), copies `bin/bloodradio-gui` to `Contents/MacOS/Bloodradio`, builds
+`Contents/Resources/AppIcon.icns` from `assets/appicon.png` with `sips` + `iconutil`
+(`scripts/make_icon.py` redraws that PNG with no dependencies), and signs.
+
+For distribution, give it a Developer ID and notarize:
+
+```sh
+SIGN_ID="Developer ID Application: Your Name (TEAMID)" scripts/bundle.sh
+ditto -c -k --keepParent dist/Bloodradio.app dist/Bloodradio.zip
+xcrun notarytool submit dist/Bloodradio.zip --keychain-profile <profile> --wait
+xcrun stapler staple dist/Bloodradio.app
+```
+
 ## Layout
 
 | Member | Role |
@@ -32,6 +58,7 @@ blood build gui.main  -o bin/bloodradio-gui         # desktop window
 | `av` | The macOS playback backend: `engine.m` (AVFoundation `AVPlayer`, ICY titles via `AVPlayerItemMetadataOutput`), `extern service Engine`, and `layer Live: core.Player` |
 | `term` | Terminal UI on `pkg/tui` (browse / favorites / help tabs, search, sort, volume, history pane) |
 | `gui` | Native window on `pkg/ui` (search field, sort, tabs, station list, details, play/pause, volume, favorite toggle, history) |
+| `scripts/` | `bundle.sh` (assembles `dist/Bloodradio.app`) and `make_icon.py` (draws `assets/appicon.png`) |
 
 `workspace.blood` holds the shared capability grants; each member's `package.blood` declares its
 dependencies.
@@ -89,8 +116,9 @@ Both front-ends read and write the same files the Go radiogo app uses, so state 
   radio-browser directory); Ogg Vorbis stations (~0.7%) do not play. mpv played everything.
 - **No category browser** (radiogo's `c` for tags/countries/languages/codecs).
 - **No Linux/Windows backend**: `av` is AVFoundation only.
-- **No `.app` bundle**: `blood build` emits a bare Mach-O; Info.plist, icon, codesign and
-  notarization are not automated. Run the binary from the terminal (or wrap it yourself).
+- **`.app` bundling is not built into Blood**: `scripts/bundle.sh` in this repo does it for
+  macOS (Info.plist, icon, ad-hoc or Developer ID signature); notarization is the manual
+  `notarytool` step above, and there is no DMG/installer tooling.
 - **GUI niceties**: the volume control is buttons rather than a slider, and no URL/hyperlink
   widget (homepage is shown as text).
 - Status can read `loading` for a while on slow streams before it flips to `playing`.
