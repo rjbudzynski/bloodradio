@@ -114,6 +114,14 @@ Both front-ends read and write the same files the Go radiogo app uses, so state 
 
 - **Codec coverage**: AVFoundation plays MP3, AAC/AAC+ and HLS streams (~99% of the
   radio-browser directory); Ogg Vorbis stations (~0.7%) do not play. mpv played everything.
+- **FLAC is partial**: `AVPlayer` plays a seekable FLAC file over HTTP (e.g. Radio Paradise
+  Serenity: `item.status == ReadyToPlay`, playing) but fails on a live, non-seekable FLAC
+  stream (e.g. `https://iradio.fi/klasu.flac`, chunked with no Range support: status Failed).
+  There are only ~6 FLAC stations in the directory (0.008%). A real fix is a second playback
+  path: `pkg/flac` has a frame-level streaming decoder (`flac.Decoder.from_stream_header` +
+  `decode_frame_into`) and `pkg/http` has a streaming client (`HttpStream.next_chunk`), so a
+  Blood-side pump could feed PCM to a native AudioQueue sink in `av/engine.m`; the current
+  `Player` service is AVFoundation-only.
 - **No category browser** (radiogo's `c` for tags/countries/languages/codecs).
 - **No Linux/Windows backend**: `av` is AVFoundation only.
 - **`.app` bundling is not built into Blood**: `scripts/bundle.sh` in this repo does it for
