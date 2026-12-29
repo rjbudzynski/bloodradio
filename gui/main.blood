@@ -10,7 +10,7 @@ pub enum Msg {
     CycleSort,
     Reload,
     Search(str),
-    SearchNow,
+    SearchNow(u64),
     ClearSearch,
     VolumeUp,
     VolumeDown,
@@ -196,14 +196,20 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Reload => refresh(mut s),
         .Search(q) => {
             s.sh.query = q
-            cmds.after(std.time.millis(600), .SearchNow)
+            s.search_gen += 1
+            cmds.after(std.time.millis(600), .SearchNow(s.search_gen))
         },
-        .SearchNow => {
-            refresh(mut s)
-            persist(mut s)
+        .SearchNow(gen) => {
+            // Debounce: only the latest keystroke's timer runs the search;
+            // earlier timers are stale and dropped.
+            if gen == s.search_gen {
+                refresh(mut s)
+                persist(mut s)
+            }
         },
         .ClearSearch => {
             s.sh.query = ""
+            s.search_gen += 1
             refresh(mut s)
             persist(mut s)
         },

@@ -14,6 +14,7 @@
 #include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -27,8 +28,37 @@ enum {
 
 static pthread_mutex_t gTitleLock = PTHREAD_MUTEX_INITIALIZER;
 static char gTitle[512];
+// Generation of the current stream, guarded by gTitleLock. Bumped on every
+// play/stop; a metadata delegate only writes the title while its generation
+// is still current, so groups queued by a previous stream (delivered on the
+// serial meta queue, possibly after the switch) are dropped instead of
+// landing under the new station.
+static uint64_t gTitleGen = 0;
+
+static uint64_t next_title_gen(void) {
+    pthread_mutex_lock(&gTitleLock);
+    uint64_t g = ++gTitleGen;
+    pthread_mutex_unlock(&gTitleLock);
+    return g;
+}
+
+static void clear_title(void) {
+    pthread_mutex_lock(&gTitleLock);
+    gTitle[0] = '\0';
+    pthread_mutex_unlock(&gTitleLock);
+}
+
+static void set_title_if_current(uint64_t gen, const char *cs) {
+    pthread_mutex_lock(&gTitleLock);
+    if (gen == gTitleGen) {
+        strncpy(gTitle, cs, sizeof(gTitle) - 1);
+        gTitle[sizeof(gTitle) - 1] = '\0';
+    }
+    pthread_mutex_unlock(&gTitleLock);
+}
 
 @interface AvMetaDelegate : NSObject <AVPlayerItemMetadataOutputPushDelegate>
+@property (assign) uint64_t gen;
 @end
 
 @implementation AvMetaDelegate
@@ -53,10 +83,9 @@ static char gTitle[512];
             if ([lower hasPrefix:@"http://"] || [lower hasPrefix:@"https://"]) { continue; }
             const char *cs = v.UTF8String;
             if (cs == NULL) { continue; }
-            pthread_mutex_lock(&gTitleLock);
-            strncpy(gTitle, cs, sizeof(gTitle) - 1);
-            gTitle[sizeof(gTitle) - 1] = '\0';
-            pthread_mutex_unlock(&gTitleLock);
+            // Drop titles from a previous stream: the generation was bumped
+            // when playback switched/stopped, this delegate is stale.
+            set_title_if_current(self.gen, cs);
         }
     }
 }
@@ -78,7 +107,7 @@ static char gTitle[512];
     self = [super init];
     if (self) {
         _metaQueue = dispatch_queue_create("bloodradio.meta", DISPATCH_QUEUE_SERIAL);
-        _delegate = [[AvMetaDelegate alloc] init];
+        _delegate = nil; // created per-stream in play: (stamped with its generation)
     }
     return self;
 }
@@ -97,7 +126,13 @@ static char gTitle[512];
     if (u == nil) { return; }
     AVPlayerItem *item = [AVPlayerItem playerItemWithURL:u];
     AVPlayerItemMetadataOutput *out = [[AVPlayerItemMetadataOutput alloc] initWithIdentifiers:nil];
-    [out setDelegate:self.delegate queue:self.metaQueue];
+    // Fresh delegate per stream, stamped with the new generation: callbacks
+    // still queued for the previous item carry the old generation and are
+    // ignored by set_title_if_current.
+    AvMetaDelegate *del = [[AvMetaDelegate alloc] init];
+    del.gen = next_title_gen();
+    self.delegate = del;
+    [out setDelegate:del queue:self.metaQueue];
     [item addOutput:out];
     AVPlayer *p = [AVPlayer playerWithPlayerItem:item];
     p.volume = volume <= 0 ? 0.0f : (volume >= 100 ? 1.0f : volume / 100.0f);
@@ -106,9 +141,7 @@ static char gTitle[512];
     self.player = p;
     self.hasItem = YES;
     self.paused = NO;
-    pthread_mutex_lock(&gTitleLock);
-    gTitle[0] = '\0';
-    pthread_mutex_unlock(&gTitleLock);
+    clear_title();
     [p play];
 }
 
@@ -134,9 +167,9 @@ static char gTitle[512];
     self.player = nil;
     self.item = nil;
     self.meta = nil;
-    pthread_mutex_lock(&gTitleLock);
-    gTitle[0] = '\0';
-    pthread_mutex_unlock(&gTitleLock);
+    // Invalidate any queued metadata callbacks, then clear the title.
+    (void)next_title_gen();
+    clear_title();
 }
 
 @end

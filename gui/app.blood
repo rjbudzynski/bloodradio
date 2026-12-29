@@ -1,17 +1,19 @@
 namespace gui
 
 /// Everything the window shows and persists: shared state plus GUI-only
-/// fields (status line, poll-chain flag, message, dirty flag).
+/// fields (status line, poll-chain flag, message, dirty flag). `search_gen`
+/// tags each debounced search; only the latest tag's `SearchNow` runs.
 pub struct State {
     pub sh: core.Shared = core.Shared {},
     pub status: core.Playback = .Idle,
     pub ticking: bool = false,
     pub message: str = "",
     pub dirty: bool = false,
+    pub search_gen: u64 = 0,
 }
 
 pub fn State.new() -> State {
-    State { sh: core.Shared {}, status: .Idle, ticking: false, message: "", dirty: false }
+    State { sh: core.Shared {}, status: .Idle, ticking: false, message: "", dirty: false, search_gen: 0 }
 }
 
 pub fn list_len(s: State) -> u64 {
