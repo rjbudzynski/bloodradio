@@ -116,7 +116,10 @@ Both front-ends read and write the same files the Go radiogo app uses, so state 
   `av_pump_ms` in its 250 ms tick so AVFoundation's run-loop callbacks are delivered while the
   TUI owns the main thread.
 - Status is read live from `AVPlayerItem` / `AVPlayer`; the current ICY `StreamTitle` comes from
-  an `AVPlayerItemMetadataOutput` delegate writing a mutex-protected buffer.
+  an `AVPlayerItemMetadataOutput` delegate writing a mutex-protected buffer. Only
+  `icy/StreamTitle` items count — ICY streams also send `icy/StreamUrl` (station art, often a
+  `.jpg` URL) in the same group, and URL-looking titles are dropped in `core` as well, so a
+  station's blank-art link can never land in the history.
 - Pause is `AVPlayer pause` (live stream buffering resumes on play); volume maps 0–100 to
   `AVPlayer.volume`.
 

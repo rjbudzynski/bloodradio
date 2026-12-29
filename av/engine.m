@@ -39,8 +39,18 @@ static char gTitle[512];
     (void)track;
     for (AVTimedMetadataGroup *g in groups) {
         for (AVMetadataItem *m in g.items) {
+            // ICY streams send several items per group (StreamTitle, StreamUrl, ...).
+            // Only StreamTitle is a track title; StreamUrl is a station logo/blank art URL.
+            NSString *key = m.key != nil ? [[m.key description] lowercaseString] : @"";
+            NSString *ident = m.identifier != nil ? [m.identifier lowercaseString] : @"";
+            BOOL isTitle = [key isEqualToString:@"streamtitle"] ||
+                           [ident isEqualToString:@"icy/streamtitle"] ||
+                           [ident hasSuffix:@"/streamtitle"];
+            if (!isTitle) { continue; }
             NSString *v = m.stringValue;
             if (v == nil || v.length == 0) { continue; }
+            NSString *lower = [v lowercaseString];
+            if ([lower hasPrefix:@"http://"] || [lower hasPrefix:@"https://"]) { continue; }
             const char *cs = v.UTF8String;
             if (cs == NULL) { continue; }
             pthread_mutex_lock(&gTitleLock);

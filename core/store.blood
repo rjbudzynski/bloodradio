@@ -45,7 +45,9 @@ pub fn load_state() -> State needs { std.sys.Fs, std.sys.Env } {
     if !(std.sys.Fs.exists(path) ?? false) { return State.new() }
     let text = std.sys.Fs.read_text(path) ?? ""
     if text.len() == 0 { return State.new() }
-    std.json.decode<State>(text) ?? State.new()
+    let st = std.json.decode<State>(text) ?? State.new()
+    st.recent_history = clean_history(std.mem.take(mut st.recent_history))
+    st
 }
 
 /// Writes state.json atomically.
