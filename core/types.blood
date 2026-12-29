@@ -1,0 +1,141 @@
+namespace core
+
+/// A radio station as radio-browser.info describes it.
+@derive(std.Json)
+pub struct Station {
+    pub stationuuid: str = "",
+    pub name: str = "",
+    pub url_resolved: str = "",
+    pub homepage: str = "",
+    pub tags: str = "",
+    pub country: str = "",
+    pub language: str = "",
+    pub codec: str = "",
+    pub bitrate: u64 = 0,
+    pub votes: u64 = 0,
+    pub favicon: str = "",
+}
+
+/// A browse category from the directory: a tag, country, language or codec.
+@derive(std.Json)
+pub struct Category {
+    pub name: str = "",
+    pub stationcount: u64 = 0,
+}
+
+/// Which attribute a category list is grouped by.
+@derive(Copy, std.Eq, std.Show)
+pub enum CategoryKind {
+    Tag,
+    Country,
+    Language,
+    Codec,
+}
+
+/// How the browse list is sorted.
+@derive(Copy, std.Eq, std.Show)
+pub enum Sort {
+    Votes,
+    Bitrate,
+    Name,
+}
+
+/// Scale of a sort choice, persisted as its name.
+pub fn sort_name(s: Sort) -> str {
+    match s {
+        .Votes => "votes",
+        .Bitrate => "bitrate",
+        .Name => "name",
+    }
+}
+
+/// Parses a persisted sort name, defaulting to votes.
+pub fn sort_from_name(name: str) -> Sort {
+    match name {
+        "bitrate" => .Bitrate,
+        "name" => .Name,
+        _ => .Votes,
+    }
+}
+
+/// The next sort in the cycle.
+pub fn sort_next(s: Sort) -> Sort {
+    match s {
+        .Votes => .Bitrate,
+        .Bitrate => .Name,
+        .Name => .Votes,
+    }
+}
+
+/// Playback state of the single stream player.
+@derive(Copy, std.Eq, std.Show)
+pub enum Playback {
+    Idle,
+    Loading,
+    Playing,
+    Paused,
+    Failed,
+}
+
+/// Failure of the playback engine.
+@derive(Copy, std.Eq, std.Show)
+pub enum PlaybackError {
+    Unavailable,
+    Failed,
+}
+
+/// The stream player. One stream at a time; starting a new stream stops the old one.
+pub service Player {
+    fn play(url: str, volume: u64) fails { PlaybackError };
+    fn toggle_pause() -> bool;
+    fn set_volume(volume: u64);
+    fn stop();
+    fn status() -> Playback;
+    fn title() -> str;
+}
+
+/// A station reference saved in the app state.
+@derive(std.Json)
+pub struct StationRef {
+    pub uuid: str = "",
+    pub url: str = "",
+}
+
+/// One entry in the recently-played history. RFC3339 `time` like radiogo's state.json.
+@derive(std.Json)
+pub struct RecentEntry {
+    pub time: str = "",
+    pub station_name: str = "",
+    pub track_title: str = "",
+    pub label: str = "",
+}
+
+/// State shared between the TUI and the GUI (compatible with radiogo's state.json).
+@derive(std.Json)
+pub struct State {
+    pub volume: u64 = 70,
+    pub active_tab: u64 = 0,
+    pub search_query: str = "",
+    pub browse_sort: str = "votes",
+    pub selected_station: StationRef = StationRef { uuid: "", url: "" },
+    pub recent_history: Vec<RecentEntry> = [],
+}
+
+/// A fresh state with the defaults.
+pub fn State.new() -> State {
+    State {
+        volume: 70,
+        active_tab: 0,
+        search_query: "",
+        browse_sort: "votes",
+        selected_station: StationRef { uuid: "", url: "" },
+        recent_history: [],
+    }
+}
+
+test "sort cycle and names" {
+    assert sort_name(.Votes) == "votes"
+    assert sort_from_name("name") == .Name
+    assert sort_from_name("unknown") == .Votes
+    assert sort_next(.Name) == .Votes
+}

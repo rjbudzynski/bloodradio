@@ -1,0 +1,13 @@
+Package {
+    name: "term"
+    version: "0.1.0"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "core", source: .Path { path: "../core" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "av", source: .Path { path: "../av" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true },
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true },
+        Dep { name: "ui.tokens", source: .Blood },
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+    ]
+}

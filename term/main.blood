@@ -1,0 +1,260 @@
+namespace term
+
+fn tab_name(tab: u64) -> str {
+    if tab == 0 { "Browse" } else if tab == 1 { "Favorites" } else { "Help" }
+}
+
+fn tabs_line(s: State) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < 3 {
+        if i > 0 { out.push("  ") }
+        if i == s.tab { out.push("[${tab_name(i)}]") } else { out.push(" ${tab_name(i)} ") }
+        i += 1
+    }
+    out
+}
+
+fn now_line(s: State) -> str {
+    let station = s.now_station.clone()
+    if station.len() == 0 { station = "(nothing playing)" }
+    let title = s.title.clone()
+    if title.len() > 0 {
+        "[${status_label(s.status)}] ${station} — ${title}"
+    } else {
+        "[${status_label(s.status)}] ${station}"
+    }
+}
+
+fn row_label(entry: core.RecentEntry) -> str {
+    let label = entry.label.clone()
+    if label.len() == 0 && entry.time.len() >= 16 { label = entry.time[11..16].clone() }
+    if entry.track_title.len() > 0 {
+        "  ${label} ♪ ${entry.track_title}"
+    } else {
+        "  ${label} → ${entry.station_name}"
+    }
+}
+
+fn info_lines(s: State) -> str {
+    match selected(s) {
+        .Some(st) => {
+            let out = ""
+            out.push("  ${st.country}")
+            if st.language.len() > 0 { out.push(" · ${st.language}") }
+            if st.codec.len() > 0 { out.push(" · ${st.codec} ${st.bitrate}k") }
+            if st.votes > 0 { out.push(" · ${st.votes} votes") }
+            out.push("\n  ${st.tags}")
+            out.push("\n  ${st.homepage}")
+            out.push("\n  ${st.url_resolved}")
+            out
+        },
+        .None => "  (no station selected)",
+    }
+}
+
+/// Key handling. Ctrl-C returns `.None`, which quits in `tui.run`.
+pub fn on_key(mut s: State, ev: terminal.Event) -> tui.Action needs {
+    core.Player, av.Engine, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Env,
+} {
+    match ev {
+        .Key { code, mods, kind, .. } => {
+            if kind == terminal.KEY_RELEASE { return .None }
+            let _ = mods
+            if s.editing {
+                if code == terminal.KEY_ENTER {
+                    s.editing = false
+                    refresh(mut s)
+                    return .Redraw
+                }
+                if code == terminal.KEY_ESCAPE {
+                    s.editing = false
+                    return .Redraw
+                }
+                if code == terminal.KEY_BACKSPACE {
+                    s.query = drop_last(s.query)
+                    return .Redraw
+                }
+                if code >= 32 && code < 127 {
+                    std.text.push_scalar(mut s.query, code)
+                    return .Redraw
+                }
+                return .None
+            }
+            if code == 'q' {
+                persist(s)
+                return .Quit
+            }
+            if code == terminal.KEY_TAB {
+                s.tab = (s.tab + 1) % 3
+                s.sel = 0
+                return .Redraw
+            }
+            if s.tab != 2 {
+                if (code == terminal.KEY_UP || code == 'k') && s.sel > 0 {
+                    s.sel -= 1
+                    return .Redraw
+                }
+                if (code == terminal.KEY_DOWN || code == 'j') && s.sel + 1 < list_len(s) {
+                    s.sel += 1
+                    return .Redraw
+                }
+                if code == terminal.KEY_ENTER {
+                    play_selected(mut s)
+                    return .Redraw
+                }
+                if code == 'f' {
+                    toggle_favorite(mut s)
+                    return .Redraw
+                }
+                if code == 'p' {
+                    pause_toggle(mut s)
+                    return .Redraw
+                }
+                if code == '+' || code == '=' {
+                    bump_volume(mut s, 5)
+                    return .Redraw
+                }
+                if code == '-' || code == '_' {
+                    bump_volume(mut s, -5)
+                    return .Redraw
+                }
+                if code == '/' {
+                    s.editing = true
+                    s.query = ""
+                    return .Redraw
+                }
+                if code == 's' {
+                    s.sort = core.sort_next(s.sort)
+                    refresh(mut s)
+                    return .Redraw
+                }
+                if code == 'r' {
+                    refresh(mut s)
+                    return .Redraw
+                }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+pub fn on_event(mut s: State, ev: terminal.Event, bytes: [u8]) -> tui.Action needs {
+    core.Player, av.Engine, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Env,
+} {
+    let _ = bytes
+    on_key(mut s, ev)
+}
+
+pub fn draw(s: State, mut v: tui.View<Msg>) {
+    v.col(tui.Box { padding: .all(1) }) { mut v =>
+        v.text("bloodradio   ${now_line(s)}", .{ bold: true })
+        v.text(tabs_line(s), .{ dim: true })
+        if s.editing {
+            v.text("Search: ${s.query}_   (Enter to search, Esc to cancel)", .{ bold: true })
+        } else if s.query.len() > 0 {
+            v.text("Search: ${s.query}   (press / to edit)", .{ dim: true })
+        }
+        if s.tab == 2 {
+            v.text("")
+            v.text("  Tab     switch tab (Browse / Favorites / Help)")
+            v.text("  j/k ↑/↓ move selection")
+            v.text("  Enter   play the selected station")
+            v.text("  p       pause / resume")
+            v.text("  + / -   volume up / down (5%)")
+            v.text("  /       search by name (empty Enter returns to top stations)")
+            v.text("  s       cycle sort: votes, bitrate, name")
+            v.text("  f       toggle favorite on the selected station")
+            v.text("  r       reload the list")
+            v.text("  q       quit")
+        } else {
+            let total = list_len(s)
+            let start = if s.sel >= 8 { s.sel - 8 } else { 0 }
+            let end = if start + 16 < total { start + 16 } else { total }
+            v.text("")
+            let i = start
+            while i < end {
+                match station_at(s, i) {
+                    .Some(st) => {
+                        let mark = if i == s.sel { "▸ " } else { "  " }
+                        let line = "${mark}${st.name}  ${st.codec} ${st.bitrate}k"
+                        if i == s.sel {
+                            v.text(line, .{ bold: true })
+                        } else {
+                            v.text(line, .{})
+                        }
+                    },
+                    .None => (),
+                }
+                i += 1
+            }
+            if total == 0 {
+                v.text("  (no stations)")
+            }
+            v.text("")
+            v.text(info_lines(s), .{ dim: true })
+        }
+        if s.message.len() > 0 {
+            v.text(s.message, .{ bold: true })
+        }
+        v.text("", .{})
+        v.text("  Recently played", .{ dim: true })
+        let h: u64 = 0
+        while h < s.history.len() && h < 5 {
+            v.text(row_label(s.history[h]), .{ dim: true })
+            h += 1
+        }
+    }
+}
+
+/// Sends a Tick every 250 ms until the channel closes.
+pub fn tick_loop(move sink: std.sync.Sink<Msg>, waker: terminal.Waker) needs { std.tasks.Tasks, std.sys.Clock, terminal.TermWakeSys } {
+    defer std.sync.Sink.release(move sink)
+    while true {
+        std.tasks.sleep(std.time.millis(250)) ?? ()
+        match sink.try_send(.Tick) {
+            .Ok(()) => { let _ = waker.wake() },
+            .Err(_) => return,
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        http.Client.Host,
+        std.os.Libc,
+        std.os.ExitCleanup,
+        terminal.HostSys,
+        terminal.TermWakeCtlSys,
+        terminal.TermWakeSys,
+        av.Live,
+        av.Engine,
+    } {
+        let config = tui.RunConfig { title: "bloodradio" }
+        let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+        let wake = terminal.WakeChannel.open()
+        defer terminal.WakeChannel.close(move wake)
+        let inbox = std.sync.Channel.new<Msg>(16)
+        let waker = wake.waker()
+        let sink = inbox.sink()
+        let state = State.new()
+        init(mut state)
+        let status = scope {
+            let task = fork { tick_loop(move sink.share(), waker) }
+            let code = tui.run(
+                mut rt, mut state, config, wake, inbox,
+                { mut s, mut v => draw(s, mut v) },
+                update,
+                on_event,
+            )
+            std.sync.Channel.close(inbox)
+            let _ = std.tasks.Task.join(move task)
+            std.sync.Sink.close(sink)
+            std.sync.Sink.release(move sink)
+            std.sync.Channel.release(inbox)
+            code
+        }
+        if status == 0 { 0 } else { 1 }
+    }
+}

@@ -1,0 +1,41 @@
+namespace core
+
+/// The config directory holding favorites.json and state.json.
+///
+/// Honours `$XDG_CONFIG_HOME`, then `$HOME/.config`, under the `radiogo`
+/// folder so both front-ends share files with the Go radiogo app.
+pub fn config_dir() -> str needs { std.sys.Env } {
+    let xdg = std.sys.Env.var("XDG_CONFIG_HOME")
+    if xdg is .Some(v) {
+        if v.len() > 0 { return std.path.join(v, "radiogo") }
+    }
+    let home = std.sys.Env.var("HOME") ?? ""
+    std.path.join(home, ".config/radiogo")
+}
+
+/// Where favorites are saved.
+pub fn favorites_path() -> str needs { std.sys.Env } {
+    std.path.join(config_dir(), "favorites.json")
+}
+
+/// Where the UI state is saved.
+pub fn state_path() -> str needs { std.sys.Env } {
+    std.path.join(config_dir(), "state.json")
+}
+
+/// The compat playlist mpv's legacy script reads.
+pub fn mpv_playlist_path() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    std.path.join(home, ".config/mpv/radio.m3u")
+}
+
+test "config paths follow XDG_CONFIG_HOME and HOME" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/tmp/xdg")
+        assert favorites_path() == "/tmp/xdg/radiogo/favorites.json"
+        std.sys.Env.Test.unset("XDG_CONFIG_HOME")
+        std.sys.Env.Test.set("HOME", "/tmp/home")
+        assert state_path() == "/tmp/home/.config/radiogo/state.json"
+        assert mpv_playlist_path() == "/tmp/home/.config/mpv/radio.m3u"
+    }
+}

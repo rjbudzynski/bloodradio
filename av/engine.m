@@ -1,0 +1,187 @@
+// AVFoundation playback engine for bloodradio.
+//
+// The engine is main-thread affine: the app's main loop drives AVFoundation,
+// exactly as a Cocoa app does. `av_pump_ms` spins the main CFRunLoop briefly so
+// a terminal app (which owns the main thread) delivers AVFoundation's
+// runloop-scheduled callbacks; a native window app already has that loop.
+//
+// Status is read live from AVPlayerItem / AVPlayer; the only stored state is
+// the current ICY title, written by the metadata delegate on its own queue.
+
+#import <AVFoundation/AVFoundation.h>
+#import <Foundation/Foundation.h>
+
+#include <pthread.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum {
+    AV_STATUS_IDLE = 0,
+    AV_STATUS_LOADING = 1,
+    AV_STATUS_PLAYING = 2,
+    AV_STATUS_PAUSED = 3,
+    AV_STATUS_FAILED = 4,
+};
+
+static pthread_mutex_t gTitleLock = PTHREAD_MUTEX_INITIALIZER;
+static char gTitle[512];
+
+@interface AvMetaDelegate : NSObject <AVPlayerItemMetadataOutputPushDelegate>
+@end
+
+@implementation AvMetaDelegate
+- (void)metadataOutput:(AVPlayerItemMetadataOutput *)output
+    didOutputTimedMetadataGroups:(NSArray<AVTimedMetadataGroup *> *)groups
+       fromPlayerItemTrack:(AVPlayerItemTrack *)track {
+    (void)output;
+    (void)track;
+    for (AVTimedMetadataGroup *g in groups) {
+        for (AVMetadataItem *m in g.items) {
+            NSString *v = m.stringValue;
+            if (v == nil || v.length == 0) { continue; }
+            const char *cs = v.UTF8String;
+            if (cs == NULL) { continue; }
+            pthread_mutex_lock(&gTitleLock);
+            strncpy(gTitle, cs, sizeof(gTitle) - 1);
+            gTitle[sizeof(gTitle) - 1] = '\0';
+            pthread_mutex_unlock(&gTitleLock);
+        }
+    }
+}
+@end
+
+@interface AvEngine : NSObject
+@property (strong) AVPlayer *player;
+@property (strong) AVPlayerItem *item;
+@property (strong) AVPlayerItemMetadataOutput *meta;
+@property (strong) AvMetaDelegate *delegate;
+@property (strong) dispatch_queue_t metaQueue;
+@property (assign) bool paused;
+@property (assign) bool hasItem;
+@end
+
+@implementation AvEngine
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _metaQueue = dispatch_queue_create("bloodradio.meta", DISPATCH_QUEUE_SERIAL);
+        _delegate = [[AvMetaDelegate alloc] init];
+    }
+    return self;
+}
+
+- (int)status {
+    if (!self.hasItem || self.item == nil) { return AV_STATUS_IDLE; }
+    if (self.item.status == AVPlayerItemStatusFailed) { return AV_STATUS_FAILED; }
+    if (self.paused) { return AV_STATUS_PAUSED; }
+    if (self.player.timeControlStatus == AVPlayerTimeControlStatusPlaying) { return AV_STATUS_PLAYING; }
+    return AV_STATUS_LOADING;
+}
+
+- (void)play:(NSString *)urlString volume:(int)volume {
+    [self stop];
+    NSURL *u = [NSURL URLWithString:urlString];
+    if (u == nil) { return; }
+    AVPlayerItem *item = [AVPlayerItem playerItemWithURL:u];
+    AVPlayerItemMetadataOutput *out = [[AVPlayerItemMetadataOutput alloc] initWithIdentifiers:nil];
+    [out setDelegate:self.delegate queue:self.metaQueue];
+    [item addOutput:out];
+    AVPlayer *p = [AVPlayer playerWithPlayerItem:item];
+    p.volume = volume <= 0 ? 0.0f : (volume >= 100 ? 1.0f : volume / 100.0f);
+    self.meta = out;
+    self.item = item;
+    self.player = p;
+    self.hasItem = YES;
+    self.paused = NO;
+    pthread_mutex_lock(&gTitleLock);
+    gTitle[0] = '\0';
+    pthread_mutex_unlock(&gTitleLock);
+    [p play];
+}
+
+- (void)togglePause {
+    if (!self.hasItem || self.player == nil) { return; }
+    self.paused = !self.paused;
+    if (self.paused) {
+        [self.player pause];
+    } else {
+        [self.player play];
+    }
+}
+
+- (void)setVolume:(int)volume {
+    if (self.player == nil) { return; }
+    self.player.volume = volume <= 0 ? 0.0f : (volume >= 100 ? 1.0f : volume / 100.0f);
+}
+
+- (void)stop {
+    self.hasItem = NO;
+    self.paused = NO;
+    if (self.player != nil) { [self.player pause]; }
+    self.player = nil;
+    self.item = nil;
+    self.meta = nil;
+    pthread_mutex_lock(&gTitleLock);
+    gTitle[0] = '\0';
+    pthread_mutex_unlock(&gTitleLock);
+}
+
+@end
+
+static AvEngine *gEngine = nil;
+
+static AvEngine *engine(void) {
+    if (gEngine == nil) { gEngine = [[AvEngine alloc] init]; }
+    return gEngine;
+}
+
+void av_engine_start(void) { (void)engine(); }
+
+void av_play(const char *url, size_t len, int volume) {
+    if (url == NULL) { return; }
+    char *copy = malloc(len + 1);
+    if (copy == NULL) { return; }
+    memcpy(copy, url, len);
+    copy[len] = '\0';
+    NSString *s = [NSString stringWithUTF8String:copy];
+    free(copy);
+    if (s == nil) { return; }
+    [engine() play:s volume:volume];
+}
+
+int av_toggle_pause(void) {
+    [engine() togglePause];
+    return [engine() status] == AV_STATUS_PAUSED ? 1 : 0;
+}
+
+void av_set_volume(int volume) { [engine() setVolume:volume]; }
+
+void av_stop(void) { [engine() stop]; }
+
+int av_status(void) { return [engine() status]; }
+
+/// itemStatus*100 + timeControlStatus*10 + paused, for diagnostics.
+int av_debug(void) {
+    AvEngine *e = engine();
+    if (e.item == nil) { return -1; }
+    return (int)e.item.status * 100 + (int)e.player.timeControlStatus * 10 + (e.paused ? 1 : 0);
+}
+
+/// Runs the main run loop for `ms` milliseconds so AVFoundation callbacks fire.
+void av_pump_ms(int ms) {
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, ms <= 0 ? 0.001 : ms / 1000.0, false);
+}
+
+int av_title(char *buf, size_t cap) {
+    if (buf == NULL || cap == 0) { return 0; }
+    pthread_mutex_lock(&gTitleLock);
+    size_t n = strlen(gTitle);
+    if (n > cap - 1) { n = cap - 1; }
+    memcpy(buf, gTitle, n);
+    buf[n] = '\0';
+    pthread_mutex_unlock(&gTitleLock);
+    return (int)n;
+}

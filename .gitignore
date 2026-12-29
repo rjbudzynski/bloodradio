@@ -1,0 +1,4 @@
+bin/
+.blood/
+*.o
+.DS_Store

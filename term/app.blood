@@ -1,0 +1,230 @@
+namespace term
+
+/// Messages that drive the app through update.
+@derive(Copy)
+pub enum Msg {
+    Tick,
+}
+
+/// Everything the terminal UI shows and persists.
+pub struct State {
+    pub tab: u64 = 0,
+    pub stations: Vec<core.Station> = [],
+    pub favorites: Vec<core.Station> = [],
+    pub sel: u64 = 0,
+    pub query: str = "",
+    pub editing: bool = false,
+    pub sort: core.Sort = .Votes,
+    pub volume: u64 = 70,
+    pub status: core.Playback = .Idle,
+    pub title: str = "",
+    pub now_station: str = "",
+    pub history: Vec<core.RecentEntry> = [],
+    pub message: str = "",
+    pub dirty: bool = false,
+}
+
+pub fn State.new() -> State {
+    State {
+        tab: 0,
+        stations: [],
+        favorites: [],
+        sel: 0,
+        query: "",
+        editing: false,
+        sort: .Votes,
+        volume: 70,
+        status: .Idle,
+        title: "",
+        now_station: "",
+        history: [],
+        message: "",
+        dirty: false,
+    }
+}
+
+/// How many rows the active tab lists.
+pub fn list_len(s: State) -> u64 {
+    if s.tab == 0 { s.stations.len() } else if s.tab == 1 { s.favorites.len() } else { 0 }
+}
+
+/// A copy of the station at `i` on the active tab.
+pub fn station_at(s: State, i: u64) -> Option<core.Station> {
+    if s.tab == 0 { s.stations.get_cloned(i) } else if s.tab == 1 { s.favorites.get_cloned(i) } else { .None }
+}
+
+/// A copy of the selected station on the active tab.
+pub fn selected(s: State) -> Option<core.Station> {
+    station_at(s, s.sel)
+}
+
+/// Drops the last Unicode scalar from `text`.
+pub fn drop_last(text: str) -> str {
+    let n: u64 = 0
+    for c in text.chars() { let _ = c; n += 1 }
+    if n == 0 { return "" }
+    let out: str = ""
+    let i: u64 = 0
+    for c in text.chars() {
+        if i + 1 < n { std.text.push_scalar(mut out, c) }
+        i += 1
+    }
+    out
+}
+
+/// A status glyph for the header.
+pub fn status_label(p: core.Playback) -> str {
+    match p {
+        .Idle => "idle",
+        .Loading => "loading",
+        .Playing => "playing",
+        .Paused => "paused",
+        .Failed => "failed",
+    }
+}
+
+/// Reloads the browse list for the current query and sort.
+pub fn refresh(mut s: State) -> () needs { http.Client } {
+    let limit: u64 = 40
+    let opts = core.SearchOptions {
+        name: s.query.clone(),
+        order: core.sort_name(s.sort).clone(),
+        reverse: true,
+        limit,
+    }
+    match try { core.search(opts)? } {
+        .Ok(xs) => {
+            s.stations = xs
+            s.sel = 0
+            s.message = ""
+        },
+        .Err(e) => {
+            let _ = e
+            s.message = "directory unreachable"
+        },
+    }
+}
+
+/// Plays the selected station, updating history and state.
+pub fn play_selected(mut s: State) -> () needs { core.Player, std.sys.Clock } {
+    if selected(s) is .Some(st) {
+        match try { core.Player.play(st.url_resolved.clone(), s.volume)? } {
+            .Ok(()) => {
+                s.now_station = st.name.clone()
+                s.title = ""
+                s.status = .Loading
+                s.message = ""
+                s.history = core.record_station_switch(
+                    std.mem.take(mut s.history),
+                    st.name.clone(),
+                    core.now_rfc3339(),
+                    core.clock_label(std.sys.Clock.wall()),
+                )
+                s.dirty = true
+            },
+            .Err(e) => {
+                let _ = e
+                s.message = "playback unavailable"
+            },
+        }
+    }
+}
+
+/// Toggles play/pause on the running stream.
+pub fn pause_toggle(mut s: State) -> () needs { core.Player } {
+    let paused = core.Player.toggle_pause()
+    s.status = core.Player.status()
+    let _ = paused
+}
+
+/// Changes volume by `delta` (clamped 0..100) and pushes it to the player.
+pub fn bump_volume(mut s: State, delta: i64) -> () needs { core.Player } {
+    let v = s.volume.to_i64() + delta
+    if v < 0 { s.volume = 0 } else if v > 100 { s.volume = 100 } else { s.volume = v.to_u64() }
+    core.Player.set_volume(s.volume)
+    s.dirty = true
+}
+
+/// Adds or removes the selected station from favorites and saves the file.
+pub fn toggle_favorite(mut s: State) -> () needs { std.sys.Fs, std.sys.Env } {
+    if selected(s) is .Some(st) {
+        let favs = std.mem.take(mut s.favorites)
+        s.favorites = core.toggle_favorite(favs, st)
+        let _ = core.save_favorites(s.favorites.clone())
+        s.dirty = true
+    }
+}
+
+/// Saves state.json with the persisted fields.
+pub fn persist(s: State) -> () needs { std.sys.Fs, std.sys.Env } {
+    let selected_ref = core.StationRef { uuid: "", url: "" }
+    if selected(s) is .Some(st) {
+        selected_ref.uuid = st.stationuuid.clone()
+        selected_ref.url = st.url_resolved.clone()
+    }
+    let st = core.State {
+        volume: s.volume,
+        active_tab: s.tab,
+        search_query: s.query.clone(),
+        browse_sort: core.sort_name(s.sort).clone(),
+        selected_station: selected_ref,
+        recent_history: s.history.clone(),
+    }
+    let _ = core.save_state(st)
+}
+
+/// Loads favorites, saved state and the first browse page.
+pub fn init(mut s: State) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Clock, http.Client } {
+    s.favorites = core.load_favorites()
+    let saved = core.load_state()
+    s.volume = saved.volume
+    s.sort = core.sort_from_name(saved.browse_sort)
+    s.query = saved.search_query.clone()
+    s.tab = saved.active_tab
+    s.history = saved.recent_history.clone()
+    refresh(mut s)
+}
+
+/// Handles one message; polls the player and records tracks.
+pub fn update(mut s: State, move msg: Msg) -> tui.Action needs { core.Player, av.Engine, std.sys.Clock, std.sys.Fs, std.sys.Env } {
+    match msg {
+        .Tick => {
+            av.Engine.pump(200)
+            s.status = core.Player.status()
+            let t = core.Player.title()
+            if t.len() > 0 && t != s.title {
+                s.title = t.clone()
+                if s.now_station.len() > 0 {
+                    s.history = core.record_track(
+                        std.mem.take(mut s.history),
+                        s.now_station.clone(),
+                        t.clone(),
+                        core.now_rfc3339(),
+                        core.clock_label(std.sys.Clock.wall()),
+                    )
+                    s.dirty = true
+                }
+            }
+            if s.dirty {
+                persist(s)
+                s.dirty = false
+            }
+        },
+    }
+    .Redraw
+}
+
+/// "HH:MM ♪ title" or "HH:MM → station" for one history row.
+pub fn history_label(entry: core.RecentEntry) -> str needs { std.sys.Clock } {
+    let label = ""
+    if entry.time.len() >= 16 { label = entry.time[11..16].clone() }
+    match try { std.time.parse_rfc3339(entry.time)? } {
+        .Ok(ts) => label = std.time.format_civil(std.time.local(ts) ?? std.time.utc(ts), "%H:%M"),
+        .Err(e) => { let _ = e },
+    }
+    if entry.track_title.len() > 0 {
+        "${label} ♪ ${entry.track_title}"
+    } else {
+        "${label} → ${entry.station_name}"
+    }
+}

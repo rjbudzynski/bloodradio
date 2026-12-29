@@ -1,0 +1,14 @@
+Package {
+    name: "av"
+    version: "0.1.0"
+    src: "."
+    deps: [Dep { name: "core", source: .Path { path: "../core" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["av_*"]
+        macos: Link {
+            c_sources: ["engine.m"]
+            c_flags: ["-fobjc-arc", "-Wall"]
+            frameworks: ["AVFoundation", "Foundation", "CoreMedia"]
+        }
+    }
+}

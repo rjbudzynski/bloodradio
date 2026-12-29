@@ -1,0 +1,129 @@
+namespace core
+
+/// Lowercases ASCII letters and drops everything else except non-ASCII bytes,
+/// so "Radio Nowy Świat 256k" and "RADIO NOWY SWIAT" compare alike.
+pub fn fold(text: str) -> str {
+    let out: str = ""
+    for c in text.chars() {
+        if c >= 128 {
+            std.text.push_scalar(mut out, c)
+        } else {
+            let l = std.text.ascii_lower(c.to_u8())
+            if (l >= 97 && l <= 122) || (l >= 48 && l <= 57) {
+                std.text.push_scalar(mut out, l.to_u32())
+            }
+        }
+    }
+    out
+}
+
+/// The longest common prefix length of two strings, in bytes.
+pub fn common_prefix(a: str, b: str) -> u64 {
+    let n = 0
+    while n < a.len() && n < b.len() && a.byte(n) == b.byte(n) { n += 1 }
+    n
+}
+
+/// Whether `title` is the station announcing itself rather than a track.
+pub fn is_station_banner(title: str, station: str) -> bool {
+    let t = fold(title)
+    let s = fold(station)
+    if t.len() == 0 || s.len() == 0 { return false }
+    if s.len() >= 6 && t.starts_with(s) { return true }
+    let common = common_prefix(t, s)
+    let shorter = if t.len() < s.len() { t.len() } else { s.len() }
+    common >= 8 && common * 5 >= shorter * 3
+}
+
+/// History is kept at most this long.
+pub const HISTORY_LIMIT: u64 = 30
+
+/// Prepends `entry`, keeping the newest HISTORY_LIMIT entries.
+pub fn record(move history: Vec<RecentEntry>, move entry: RecentEntry) -> Vec<RecentEntry> {
+    let out: Vec<RecentEntry> = []
+    out.push(move entry)
+    let kept: u64 = 1
+    for x in move history {
+        if kept < HISTORY_LIMIT {
+            out.push(move x)
+            kept += 1
+        }
+    }
+    out
+}
+
+/// Prepends a station switch row (no track title) unless the newest row is
+/// already for this station.
+pub fn record_station_switch(move history: Vec<RecentEntry>, station: str, time: str, label: str) -> Vec<RecentEntry> {
+    let n = history.len()
+    if n > 0 {
+        match history.get_view(0) {
+            .Some(top) => if top.station_name == station { return history },
+            .None => (),
+        }
+    }
+    record(move history, RecentEntry { time: time.clone(), station_name: station.clone(), track_title: "", label: label.clone() })
+}
+
+/// Prepends a track row unless it duplicates the newest row or the title is
+/// the station announcing itself.
+pub fn record_track(move history: Vec<RecentEntry>, station: str, title: str, time: str, label: str) -> Vec<RecentEntry> {
+    if is_station_banner(title, station) { return history }
+    let n = history.len()
+    if n > 0 {
+        match history.get_view(0) {
+            .Some(top) => if top.station_name == station && top.track_title == title { return history },
+            .None => (),
+        }
+    }
+    record(move history, RecentEntry { time: time.clone(), station_name: station.clone(), track_title: title.clone(), label: label.clone() })
+}
+
+/// The clock time of `ts` as the local "HH:MM" shown beside a history row.
+pub fn clock_label(ts: std.time.Timestamp) -> str needs { std.sys.Clock } {
+    let dt = std.time.local(ts) ?? std.time.utc(ts)
+    std.time.format_civil(dt, "%H:%M")
+}
+
+/// Current wall time as an RFC3339 string, as radiogo stores it.
+pub fn now_rfc3339() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.sys.Clock.wall())
+}
+
+test "station banners are recognised and tracks are not" {
+    assert is_station_banner("Radio Nowy Świat - Pion i poziom!", "Radio Nowy Świat 256k")
+    assert is_station_banner("RADIO NOWY SWIAT", "Radio Nowy Świat")
+    assert !is_station_banner("Albo Inaczej & ZUTA - Interpol", "Radio Nowy Świat 256k")
+    assert !is_station_banner("Sweet Relief & Lady Blackbird - Use Me", "Radio 357")
+}
+
+test "a track repeats no row; a station switch is recorded once" {
+    provide { std.sys.Clock.Fixed } {
+        let h: Vec<RecentEntry> = []
+        let h = record_station_switch(move h, "Radio 357", "12:00", "12:00")
+        assert h.len() == 1 && h[0].track_title == ""
+        let h = record_track(move h, "Radio 357", "Song A", "12:01", "12:01")
+        assert h.len() == 2 && h[0].track_title == "Song A"
+        let h = record_track(move h, "Radio 357", "Song A", "12:02", "12:02")
+        assert h.len() == 2
+        let h = record_station_switch(move h, "Radio 357", "12:03", "12:03")
+        assert h.len() == 2
+        let h = record_track(move h, "Radio 357", "Radio 357 - zapraszamy", "12:04", "12:04")
+        assert h.len() == 2
+        let h = record_station_switch(move h, "Nowy Świat", "12:05", "12:05")
+        assert h.len() == 3 && h[0].station_name == "Nowy Świat"
+    }
+}
+
+test "history keeps at most thirty entries, newest first" {
+    let h: Vec<RecentEntry> = []
+    let i: u64 = 0
+    while i < 40 {
+        h.push(RecentEntry { time: "", station_name: "S", track_title: "T${39 - i}", label: "" })
+        i += 1
+    }
+    let h = record(move h, RecentEntry { time: "", station_name: "S", track_title: "New", label: "" })
+    assert h.len() == HISTORY_LIMIT
+    assert h[0].track_title == "New"
+    assert h[HISTORY_LIMIT - 1].track_title == "T11"
+}

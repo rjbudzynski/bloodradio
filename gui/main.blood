@@ -1,0 +1,154 @@
+namespace gui
+
+pub enum Msg {
+    Tick,
+    Select(u64),
+    Play,
+    Pause,
+    ToggleFav,
+    Tab(u64),
+    CycleSort,
+    Reload,
+    Search(str),
+    SearchNow,
+    VolumeUp,
+    VolumeDown,
+}
+
+fn sort_label(s: core.Sort) -> str {
+    match s {
+        .Votes => "votes",
+        .Bitrate => "bitrate",
+        .Name => "name",
+    }
+}
+
+fn head_line(s: State) -> str {
+    let station = s.now_station.clone()
+    if station.len() == 0 { station = "(nothing playing)" }
+    let title = s.title.clone()
+    if title.len() > 0 {
+        "[${status_label(s.status)}] ${station} — ${title}"
+    } else {
+        "[${status_label(s.status)}] ${station}"
+    }
+}
+
+fn details(s: State) -> str {
+    match selected(s) {
+        .Some(st) => {
+            let out = "${st.name}\n${st.country}"
+            if st.language.len() > 0 { out.push(" · ${st.language}") }
+            if st.codec.len() > 0 { out.push(" · ${st.codec} ${st.bitrate}k") }
+            if st.votes > 0 { out.push(" · ${st.votes} votes") }
+            out.push("\n${st.tags}\n${st.homepage}\n${st.url_resolved}")
+            out
+        },
+        .None => "(no station selected)".clone(),
+    }
+}
+
+fn fav_label(s: State) -> str {
+    match selected(s) {
+        .Some(st) => if core.is_favorite(s.favorites.view_of(), st) { "★ Favorite" } else { "☆ Favorite" },
+        .None => "☆ Favorite",
+    }
+}
+
+fn history_text(s: State) -> str {
+    let out = ""
+    let h: u64 = 0
+    while h < s.history.len() && h < 8 {
+        out.push(history_label(s.history[h]))
+        out.push("\n")
+        h += 1
+    }
+    out
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
+        v.text("head", "bloodradio   ${head_line(s)}", ui.StyleId.none())
+        v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
+            v.field("search", "Search", s.query.clone(), ui.FieldSpec {}, { move q => .Search(q) })
+            v.button("sort", "Sort: ${sort_label(s.sort)}", .CycleSort)
+            v.button("browse", "Browse (${s.stations.len()})", .Tab(0))
+            v.button("favs", "Favorites (${s.favorites.len()})", .Tab(1))
+            v.button("reload", "Reload", .Reload)
+        }
+        v.row("main", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+            v.scroll("list", ui.Box { gap: 4.0 }, { mut v =>
+                let i: u64 = 0
+                let total = list_len(s)
+                while i < total {
+                    if station_at(s, i) is .Some(st) {
+                        let mark = if i == s.sel { "▸ " } else { "  " }
+                        v.button("st${i}", "${mark}${st.name}", .Select(i))
+                    }
+                    i += 1
+                }
+            })
+            v.col("right", ui.Box { gap: 8.0, w: .Fill }, { mut v =>
+                v.text("details", details(s), ui.StyleId.none())
+                v.row("controls", ui.Box { gap: 8.0 }, { mut v =>
+                    v.button("play", "Play", .Play)
+                    v.button("pause", if s.status == .Paused { "Resume" } else { "Pause" }, .Pause)
+                    v.button("volup", "Vol +", .VolumeUp)
+                    v.button("voldn", "Vol −", .VolumeDown)
+                    v.button("fav", fav_label(s), .ToggleFav)
+                })
+                v.text("now", "Volume ${s.volume}", ui.StyleId.none())
+                v.text("history-head", "Recently played", ui.StyleId.none())
+                v.text("history", history_text(s), ui.StyleId.none())
+            })
+        }
+        v.text("msg", s.message.clone(), ui.StyleId.none())
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs {
+    core.Player, http.Client, std.sys.Clock, std.sys.Fs, std.sys.Env,
+} {
+    match msg {
+        .Tick => {
+            poll(mut s)
+            cmds.after(std.time.millis(400), .Tick)
+        },
+        .Select(i) => s.sel = i,
+        .Play => play_selected(mut s),
+        .Pause => {
+            let _ = core.Player.toggle_pause()
+            s.status = core.Player.status()
+        },
+        .ToggleFav => toggle_favorite(mut s),
+        .Tab(t) => {
+            s.tab = t
+            s.sel = 0
+        },
+        .CycleSort => {
+            s.sort = core.sort_next(s.sort)
+            refresh(mut s)
+        },
+        .Reload => refresh(mut s),
+        .Search(q) => {
+            s.query = q
+            cmds.after(std.time.millis(600), .SearchNow)
+        },
+        .SearchNow => refresh(mut s),
+        .VolumeUp => bump_volume(mut s, 5),
+        .VolumeDown => bump_volume(mut s, -5),
+    }
+    move cmds
+}
+
+pub fn main() -> u8 {
+    provide { http.Client.Host, ui.WindowHost, av.Live, av.Engine } {
+        let state = State.new()
+        init(mut state)
+        let feed = ui.Cmds.new<Msg>()
+        feed.after(std.time.millis(400), .Tick)
+        ui.run("bloodradio", 960.0, 640.0, move state, draw, on)
+    }
+}

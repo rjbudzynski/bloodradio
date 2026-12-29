@@ -1,0 +1,62 @@
+namespace av
+
+/// Native AVFoundation playback engine (engine.m). One stream at a time.
+pub shareable extern service Engine {
+    fn start() = "av_engine_start";
+    /// Starts `url` (UTF-8 bytes) at `volume` (0-100), replacing any stream.
+    fn play(url: [u8], volume: i32) = "av_play";
+    fn toggle_pause() = "av_toggle_pause";
+    fn set_volume(volume: i32) = "av_set_volume";
+    fn stop() = "av_stop";
+    /// 0 idle, 1 loading, 2 playing, 3 paused, 4 failed.
+    fn status() -> i32 = "av_status";
+    /// Copies the current ICY title into `buf` (NUL-terminated); returns its length.
+    fn title(buf: [u8]) -> i32 = "av_title";
+    /// Runs the main run loop for `ms` milliseconds (terminal apps call this to deliver callbacks).
+    fn pump(ms: i32) = "av_pump_ms";
+    fn debug() -> i32 = "av_debug";
+}
+
+/// The core.Player service on top of AVFoundation.
+pub layer Live: core.Player needs { Engine } {
+    fn play(url: str, volume: u64) fails { core.PlaybackError } {
+        Engine.start()
+        let bytes = std.bytes.of_str(url)
+        Engine.play(bytes.view_of(), volume.to_i32())
+    }
+
+    fn toggle_pause() -> bool {
+        Engine.start()
+        Engine.toggle_pause()
+        Engine.status() == 3
+    }
+
+    fn set_volume(volume: u64) {
+        Engine.start()
+        Engine.set_volume(volume.to_i32())
+    }
+
+    fn stop() {
+        Engine.start()
+        Engine.stop()
+    }
+
+    fn status() -> core.Playback {
+        match Engine.status() {
+            2 => .Playing,
+            3 => .Paused,
+            4 => .Failed,
+            1 => .Loading,
+            _ => .Idle,
+        }
+    }
+
+    fn title() -> str {
+        Engine.start()
+        let buf: Vec<u8> = Vec.filled<u8>(512, 0u8)
+        let n = Engine.title(buf.slice_mut(0, 512))
+        if n <= 0 { return "" }
+        let len = n.to_u64()
+        std.text.from_utf8_slice(buf.view_of()[0..len]) ?? ""
+    }
+}

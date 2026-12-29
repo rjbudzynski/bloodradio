@@ -1,0 +1,146 @@
+namespace core
+
+/// Base URL of the Radio Browser JSON API.
+pub const API_BASE: str = "https://all.api.radio-browser.info/json"
+
+/// Sent as the User-Agent; Radio Browser asks clients to identify themselves.
+pub const USER_AGENT: str = "bloodradio/0.1 (github.com/rjbudzynski/bloodradio)"
+
+/// Stations per page when the caller does not say.
+pub const DEFAULT_LIMIT: u64 = 40
+
+/// A Radio Browser station search.
+pub struct SearchOptions {
+    pub name: str = "",
+    pub country: str = "",
+    pub language: str = "",
+    pub tag: str = "",
+    pub codec: str = "",
+    pub order: str = "votes",
+    pub reverse: bool = true,
+    pub limit: u64 = DEFAULT_LIMIT,
+}
+
+/// Percent-encodes one query component (RFC 3986 unreserved stay, space is +).
+pub fn encode_component(s: str) -> str {
+    let out: str = ""
+    let hex: str = "0123456789ABCDEF"
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8)
+            || b == 45u8 || b == 95u8 || b == 46u8 || b == 126u8 {
+            out.push(s[i..i + 1])
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hi = (b >> 4) & 0x0F
+            let lo = b & 0x0F
+            out.push("%")
+            out.push(hex[hi.to_u64()..hi.to_u64() + 1])
+            out.push(hex[lo.to_u64()..lo.to_u64() + 1])
+        }
+        i += 1
+    }
+    out
+}
+
+priv fn add_param(mut path: str, key: str, value: str) -> () {
+    if value.len() == 0 { return }
+    path.push("&")
+    path.push(key)
+    path.push("=")
+    path.push(encode_component(value))
+}
+
+/// The `/stations/search` query string for `opts`.
+pub fn search_path(opts: SearchOptions) -> str {
+    let path: str = "/stations/search?"
+    path.push("hidebroken=true")
+    if opts.name.len() > 0 {
+        path.push("&name=")
+        path.push(encode_component(opts.name))
+    }
+    add_param(mut path, "country", opts.country)
+    add_param(mut path, "language", opts.language)
+    add_param(mut path, "tag", opts.tag)
+    add_param(mut path, "codec", opts.codec)
+    add_param(mut path, "order", opts.order)
+    if opts.reverse { path.push("&reverse=true") }
+    if opts.limit > 0 {
+        path.push("&limit=")
+        std.text.push_u64(mut path, opts.limit)
+    }
+    path
+}
+
+priv fn get_ua(url: str) -> http.ClientRequest {
+    let ua: str = USER_AGENT
+    let req = http.ClientRequest.get(url)
+    try { req.with_header("User-Agent", ua)? } catch { _ => http.ClientRequest.get(url) }
+}
+
+priv fn api_get<T: std.Json>(path: str) -> T needs { http.Client } fails { http.ClientError } {
+    let url = "${API_BASE}${path}"
+    let req = get_ua(url).with_timeout(http.ClientTimeout { total_ms: 15_000 })
+    http.Client.execute(req)?.filter_status_ok()?.json<T>()?
+}
+
+/// Searches stations with the given options, newest options win.
+pub fn search(opts: SearchOptions) -> Vec<Station> needs { http.Client } fails { http.ClientError } {
+    api_get<Vec<Station>>(search_path(opts))?
+}
+
+/// The most-voted stations.
+pub fn top(limit: u64) -> Vec<Station> needs { http.Client } fails { http.ClientError } {
+    search(SearchOptions { limit })?
+}
+
+/// Searches by name, most-voted first.
+pub fn search_name(query: str, limit: u64) -> Vec<Station> needs { http.Client } fails { http.ClientError } {
+    search(SearchOptions { name: query.clone(), limit })?
+}
+
+/// Stations in one category, most-voted first.
+pub fn search_category(kind: CategoryKind, value: str, limit: u64) -> Vec<Station> needs { http.Client } fails { http.ClientError } {
+    match kind {
+        .Tag => search(SearchOptions { tag: value.clone(), limit })?,
+        .Country => search(SearchOptions { country: value.clone(), limit })?,
+        .Language => search(SearchOptions { language: value.clone(), limit })?,
+        .Codec => search(SearchOptions { codec: value.clone(), limit })?,
+    }
+}
+
+/// One page of categories, biggest first.
+pub fn categories(kind: CategoryKind, limit: u64) -> Vec<Category> needs { http.Client } fails { http.ClientError } {
+    let path = match kind {
+        .Tag => tag_path(limit),
+        .Country => "/countries?order=stationcount&reverse=true&hidebroken=true".clone(),
+        .Language => "/languages?order=stationcount&reverse=true&hidebroken=true".clone(),
+        .Codec => codec_path(limit),
+    }
+    api_get<Vec<Category>>(path)?
+}
+
+priv fn tag_path(limit: u64) -> str {
+    let p = "/tags?order=stationcount&reverse=true&hidebroken=true"
+    if limit > 0 {
+        p.push("&limit=")
+        std.text.push_u64(mut p, limit)
+    }
+    p
+}
+
+priv fn codec_path(limit: u64) -> str {
+    let p = "/codecs?order=stationcount&reverse=true&hidebroken=true"
+    if limit > 0 {
+        p.push("&limit=")
+        std.text.push_u64(mut p, limit)
+    }
+    p
+}
+
+test "a search path carries every option and encodes values" {
+    let p = search_path(SearchOptions { name: "nowy świat", country: "Poland", tag: "news", order: "votes", reverse: true, limit: 25 })
+    assert p == "/stations/search?hidebroken=true&name=nowy+%C5%9Bwiat&country=Poland&tag=news&order=votes&reverse=true&limit=25"
+}

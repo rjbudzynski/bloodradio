@@ -1,0 +1,130 @@
+namespace core
+
+priv fn ensure_dir(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(path)?; true } catch { _ => false }
+}
+
+/// The compat playlist text: one "Name | URL" line per favorite.
+pub fn m3u_text(stations: [Station]) -> str {
+    let out: str = ""
+    for s in stations {
+        out.push("${s.name} | ${s.url_resolved}\n")
+    }
+    out
+}
+
+/// Saved favorites, or an empty list when there is none yet.
+pub fn load_favorites() -> Vec<Station> needs { std.sys.Fs, std.sys.Env } {
+    let path = favorites_path()
+    if !(std.sys.Fs.exists(path) ?? false) { return [] }
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if text.len() == 0 { return [] }
+    std.json.decode<Vec<Station>>(text) ?? []
+}
+
+/// Writes favorites.json atomically and refreshes ~/.config/mpv/radio.m3u.
+pub fn save_favorites(move stations: Vec<Station>) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let _ = ensure_dir(config_dir())
+    let _ = ensure_dir(std.path.parent(mpv_playlist_path()) ?? ".")
+    let playlist = m3u_text(stations)
+    let playlist_ok = try {
+        std.sys.Fs.write_atomic(mpv_playlist_path(), std.bytes.of_str(playlist).view_of())?
+        true
+    } catch { _ => false }
+    let json = std.json.encode(stations)
+    let json_ok = try {
+        std.sys.Fs.write_atomic(favorites_path(), std.bytes.of_str(json).view_of())?
+        true
+    } catch { _ => false }
+    playlist_ok && json_ok
+}
+
+/// Saved UI state, or defaults when there is none yet.
+pub fn load_state() -> State needs { std.sys.Fs, std.sys.Env } {
+    let path = state_path()
+    if !(std.sys.Fs.exists(path) ?? false) { return State.new() }
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if text.len() == 0 { return State.new() }
+    std.json.decode<State>(text) ?? State.new()
+}
+
+/// Writes state.json atomically.
+pub fn save_state(state: State) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let _ = ensure_dir(config_dir())
+    let json = std.json.encode(state)
+    try {
+        std.sys.Fs.write_atomic(state_path(), std.bytes.of_str(json).view_of())?
+        true
+    } catch { _ => false }
+}
+
+/// Whether two station references name the same station.
+pub fn same_station(a: Station, b: Station) -> bool {
+    if a.stationuuid.len() > 0 && b.stationuuid.len() > 0 { return a.stationuuid == b.stationuuid }
+    a.url_resolved.len() > 0 && a.url_resolved == b.url_resolved
+}
+
+/// Adds the station to favorites, or removes it if it is already there.
+pub fn toggle_favorite(move stations: Vec<Station>, station: Station) -> Vec<Station> {
+    let out: Vec<Station> = []
+    let removed = false
+    let i: u64 = 0
+    while i < stations.len() {
+        if same_station(stations[i], station) {
+            removed = true
+        } else {
+            // keep: clone so the source vector stays readable for the rest of the scan
+            out.push(stations[i].clone())
+        }
+        i += 1
+    }
+    if !removed { out.push(station.clone()) }
+    out
+}
+
+/// Whether the station is in the favorites list.
+pub fn is_favorite(stations: [Station], station: Station) -> bool {
+    let i: u64 = 0
+    while i < stations.len() {
+        if same_station(stations[i], station) { return true }
+        i += 1
+    }
+    false
+}
+
+test "favorites round-trip and refresh the m3u playlist" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/cfg")
+        std.sys.Env.Test.set("HOME", "/home")
+        let s = Station { stationuuid: "u1", name: "Radio 357", url_resolved: "https://x/357", votes: 5 }
+        assert is_favorite(load_favorites(), s) == false
+        let list: Vec<Station> = []
+        let list = toggle_favorite(move list, s)
+        let list = toggle_favorite(move list, Station { stationuuid: "u2", name: "Nowy Świat", url_resolved: "https://x/nsw" })
+        assert list.len() == 2
+        assert save_favorites(move list)
+        let back = load_favorites()
+        assert back.len() == 2 && back[0].name == "Radio 357"
+        assert std.sys.Fs.read_text("/home/.config/mpv/radio.m3u")? == "Radio 357 | https://x/357\nNowy Świat | https://x/nsw\n"
+        let back2 = toggle_favorite(move back, s)
+        assert back2.len() == 1 && back2[0].name == "Nowy Świat"
+    }
+}
+
+test "state round-trips and missing fields fall back to defaults" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/cfg")
+        assert load_state().volume == 70
+        let st = State.new()
+        st.volume = 40
+        st.search_query = "jazz"
+        st.recent_history.push(RecentEntry { time: "2026-12-29T12:00:00Z", station_name: "Radio 357", track_title: "Song", label: "13:00" })
+        assert save_state(st)
+        let back = load_state()
+        assert back.volume == 40 && back.search_query == "jazz"
+        assert back.recent_history.len() == 1 && back.recent_history[0].track_title == "Song"
+        std.sys.write_text("/cfg/radiogo/state.json", "{\"volume\": 55}")?
+        let partial = load_state()
+        assert partial.volume == 55 && partial.browse_sort == "votes"
+    }
+}
