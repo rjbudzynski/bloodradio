@@ -77,6 +77,10 @@ pub fn search_path(opts: SearchOptions) -> str {
 priv fn get_ua(url: str) -> http.ClientRequest {
     let ua: str = USER_AGENT
     let req = http.ClientRequest.get(url)
+    // The second get-on-failure is deliberate: a header failure must still
+    // send the request (the directory tolerates missing UA far better than
+    // a dropped request). with_header only fails on invalid header bytes,
+    // which our constant UA cannot produce.
     try { req.with_header("User-Agent", ua)? } catch { _ => http.ClientRequest.get(url) }
 }
 
@@ -89,55 +93,6 @@ priv fn api_get<T: std.Json>(path: str) -> T needs { http.Client } fails { http.
 /// Searches stations with the given options, newest options win.
 pub fn search(opts: SearchOptions) -> Vec<Station> needs { http.Client } fails { http.ClientError } {
     api_get<Vec<Station>>(search_path(opts))?
-}
-
-/// The most-voted stations.
-pub fn top(limit: u64) -> Vec<Station> needs { http.Client } fails { http.ClientError } {
-    search(SearchOptions { limit })?
-}
-
-/// Searches by name, most-voted first.
-pub fn search_name(query: str, limit: u64) -> Vec<Station> needs { http.Client } fails { http.ClientError } {
-    search(SearchOptions { name: query.clone(), limit })?
-}
-
-/// Stations in one category, most-voted first.
-pub fn search_category(kind: CategoryKind, value: str, limit: u64) -> Vec<Station> needs { http.Client } fails { http.ClientError } {
-    match kind {
-        .Tag => search(SearchOptions { tag: value.clone(), limit })?,
-        .Country => search(SearchOptions { country: value.clone(), limit })?,
-        .Language => search(SearchOptions { language: value.clone(), limit })?,
-        .Codec => search(SearchOptions { codec: value.clone(), limit })?,
-    }
-}
-
-/// One page of categories, biggest first.
-pub fn categories(kind: CategoryKind, limit: u64) -> Vec<Category> needs { http.Client } fails { http.ClientError } {
-    let path = match kind {
-        .Tag => tag_path(limit),
-        .Country => "/countries?order=stationcount&reverse=true&hidebroken=true".clone(),
-        .Language => "/languages?order=stationcount&reverse=true&hidebroken=true".clone(),
-        .Codec => codec_path(limit),
-    }
-    api_get<Vec<Category>>(path)?
-}
-
-priv fn tag_path(limit: u64) -> str {
-    let p = "/tags?order=stationcount&reverse=true&hidebroken=true"
-    if limit > 0 {
-        p.push("&limit=")
-        std.text.push_u64(mut p, limit)
-    }
-    p
-}
-
-priv fn codec_path(limit: u64) -> str {
-    let p = "/codecs?order=stationcount&reverse=true&hidebroken=true"
-    if limit > 0 {
-        p.push("&limit=")
-        std.text.push_u64(mut p, limit)
-    }
-    p
 }
 
 test "a search path carries every option and encodes values" {

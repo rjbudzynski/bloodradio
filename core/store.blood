@@ -4,11 +4,22 @@ priv fn ensure_dir(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.make_dir_all(path)?; true } catch { _ => false }
 }
 
-/// The compat playlist text: one "Name | URL" line per favorite.
+/// One "Name | URL" line per favorite, as the compat playlist expects.
+/// CR/LF in names or URLs are flattened to spaces: an embedded newline would
+/// otherwise corrupt the playlist or spoof extra entries.
 pub fn m3u_text(stations: [Station]) -> str {
     let out: str = ""
     for s in stations {
-        out.push("${s.name} | ${s.url_resolved}\n")
+        out.push("${one_line(s.name.clone())} | ${one_line(s.url_resolved.clone())}\n")
+    }
+    out
+}
+
+/// `text` with CR/LF replaced by spaces (single-line safe).
+fn one_line(text: str) -> str {
+    let out: str = ""
+    for c in text.chars() {
+        if c == 10 || c == 13 { std.text.push_scalar(mut out, 32) } else { std.text.push_scalar(mut out, c) }
     }
     out
 }
@@ -345,11 +356,13 @@ pub fn restore_selection(mut s: Shared, saved: State) -> () {
 }
 
 /// The browse search both front-ends run for the current query and sort.
+/// Name sort is ascending (reverse = false), matching radiogo's
+/// `browseSortNameAsc`; votes/bitrate are descending.
 pub fn browse_options(s: Shared) -> SearchOptions {
     SearchOptions {
         name: s.query.clone(),
         order: sort_name(s.sort).clone(),
-        reverse: true,
+        reverse: s.sort != .Name,
         limit: 40,
     }
 }
@@ -444,7 +457,18 @@ test "browse options carry query, sort and the default limit" {
     s.query = "nowy"
     s.sort = .Name
     let opts = browse_options(s)
-    assert opts.name == "nowy" && opts.order == "name" && opts.reverse && opts.limit == 40
+    assert opts.name == "nowy" && opts.order == "name" && !opts.reverse && opts.limit == 40
+    s.sort = .Votes
+    assert browse_options(s).reverse
+    s.sort = .Bitrate
+    assert browse_options(s).reverse
+}
+
+test "m3u_text flattens embedded newlines" {
+    let stations: Vec<Station> = []
+    stations.push(Station { name: "Evil\nName | spoof", url_resolved: "https://x/1\nhttps://x/2" })
+    let text = m3u_text(stations.view_of())
+    assert text == "Evil Name | spoof | https://x/1 https://x/2\n"
 }
 
 test "record_new_track records a switch row once and dedupes repeats" {

@@ -1,7 +1,9 @@
 namespace core
 
-/// Lowercases ASCII letters and drops everything else except non-ASCII bytes,
-/// so "Radio Nowy Świat 256k" and "RADIO NOWY SWIAT" compare alike.
+/// Lowercases ASCII letters; drops ASCII punctuation/space and keeps digits.
+/// Non-ASCII scalars pass through unchanged (Ś ≠ ś in a folded string), so
+/// banner detection leans on `is_station_banner`'s common-prefix heuristic
+/// for accented names rather than folding.
 pub fn fold(text: str) -> str {
     let out: str = ""
     for c in text.chars() {
@@ -40,11 +42,14 @@ pub fn url_like(title: str) -> bool {
     std.text.starts_with(title, "http://") || std.text.starts_with(title, "https://")
 }
 
-/// Drops history rows whose "track title" is a URL (bad metadata from a stream).
+/// Drops history rows whose "track title" is a URL (bad metadata from a
+/// stream), and caps the length at HISTORY_LIMIT — the 30-entry limit used
+/// to apply only on prepend, so an oversized loaded history was re-saved
+/// verbatim.
 pub fn clean_history(move history: Vec<RecentEntry>) -> Vec<RecentEntry> {
     let out: Vec<RecentEntry> = []
     for x in move history {
-        if x.track_title.len() == 0 || !url_like(x.track_title) {
+        if out.len() < HISTORY_LIMIT && (x.track_title.len() == 0 || !url_like(x.track_title)) {
             out.push(move x)
         }
     }
@@ -84,7 +89,7 @@ pub fn record_station_switch(move history: Vec<RecentEntry>, station: str, time:
 /// Prepends a track row unless it duplicates the newest row or the title is
 /// the station announcing itself.
 pub fn record_track(move history: Vec<RecentEntry>, station: str, title: str, time: str, label: str) -> Vec<RecentEntry> {
-    if is_station_banner(title, station) || url_like(title) { return history }
+    if title.len() == 0 || is_station_banner(title, station) || url_like(title) { return history }
     let n = history.len()
     if n > 0 {
         match history.get_view(0) {
@@ -107,11 +112,10 @@ pub fn now_rfc3339() -> str needs { std.sys.Clock } {
 }
 
 /// "HH:MM ♪ title" or "HH:MM → station" for one history row. The local civil
-/// time is preferred; an unparseable stored `time` falls back to the HH:MM
-/// slice of the RFC3339 string, then the stored label.
+/// time is preferred; an unparseable stored `time` falls back to the stored
+/// label (never sliced — a corrupt multibyte substring could trap).
 pub fn history_label(entry: RecentEntry) -> str needs { std.sys.Clock } {
     let label = entry.label.clone()
-    if label.len() == 0 && entry.time.len() >= 16 { label = entry.time[11..16].clone() }
     match try { std.time.parse_rfc3339(entry.time)? } {
         .Ok(ts) => label = std.time.format_civil(std.time.local(ts) ?? std.time.utc(ts), "%H:%M"),
         .Err(e) => { let _ = e },
@@ -175,4 +179,25 @@ test "url-like titles are rejected and cleaned out of stale history" {
     let cleaned = clean_history(move h)
     assert cleaned.len() == 2
     assert cleaned[0].track_title == "A Night in Jakarta"
+}
+
+test "clean_history caps at HISTORY_LIMIT keeping the newest" {
+    let h: Vec<RecentEntry> = []
+    let i: u64 = 0
+    while i < 45 {
+        h.push(RecentEntry { time: "", station_name: "S", track_title: "T${44 - i}", label: "" })
+        i += 1
+    }
+    let cleaned = clean_history(move h)
+    assert cleaned.len() == HISTORY_LIMIT
+    assert cleaned[0].track_title == "T44"
+    assert cleaned[HISTORY_LIMIT - 1].track_title == "T15"
+}
+
+test "record_track ignores an empty title" {
+    provide { std.sys.Clock.Fixed } {
+        let h: Vec<RecentEntry> = []
+        let h = record_track(move h, "Radio 357", "", "12:00", "12:00")
+        assert h.len() == 0
+    }
 }

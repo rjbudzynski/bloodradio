@@ -191,6 +191,21 @@ stale `SearchNow` generations.
 
 ## P3 — smaller issues and dead code
 
+Status (2026-12-29): all items below resolved in the P3 sweep commit —
+TUI search accepts any printable scalar with radiogo-style prefill/Esc
+semantics; `clean_history` caps at 30; `record_track` guards empty
+titles; `[11..16]` slicing removed from `history_label`; `fold()`
+comment corrected; name sort is ascending like radiogo
+(`browseSortNameAsc`); `m3u_text` flattens CR/LF; engine title
+truncation backs off to a UTF-8 boundary; `get_ua` fallback documented;
+dead code deleted (`categories`/`search_category`/`search_name`/`top`
++ `Category`/`CategoryKind`, `Player.stop`, `Engine.debug`/`av_debug`,
+GUI `VolumeUp`/`VolumeDown` + orphaned `gui.bump_volume`); bundle.sh
+builds Info.plist via `plutil` (no heredoc interpolation). Three of
+the four test-gap suggestions landed (clean_history cap, clamp-on-load
+already in P1, pure-logic tests in P2 #7); remaining suggestion:
+`http.Client.Stub` request test for `core.search`.
+
 - [ ] **TUI search is ASCII-only** (`term/main.blood` accepts codes
       32–126): can't type "nowy świat" in the TUI though core encodes
       it. `/` also clears the query immediately, so Esc "cancel" can't

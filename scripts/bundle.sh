@@ -60,33 +60,27 @@ rm -rf "$ICONSET_DIR"
 trap - EXIT HUP INT TERM
 
 # --- Info.plist -------------------------------------------------------------
-cat > "$APP/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>${APP_NAME}</string>
-  <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
-  <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
-  <key>CFBundleExecutable</key><string>${APP_NAME}</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-  <key>CFBundleVersion</key><string>${BUILD}</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleDevelopmentRegion</key><string>en</string>
-  <key>LSMinimumSystemVersion</key><string>${MIN_MACOS}</string>
-  <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
-  <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSAppTransportSecurity</key>
-  <dict>
-    <key>NSAllowsArbitraryLoadsForMedia</key><true/>
-  </dict>
-</dict>
-</plist>
-PLIST
-plutil -lint "$APP/Contents/Info.plist" >/dev/null
+# Built with plutil (no heredoc interpolation): env-supplied VERSION/BUNDLE_ID
+# etc. can contain XML-special characters without breaking the plist.
+PLIST="$APP/Contents/Info.plist"
+printf '%s' '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>' > "$PLIST"
+plutil -insert CFBundleInfoDictionaryVersion -string '6.0' "$PLIST"
+plutil -insert CFBundleName -string "$APP_NAME" "$PLIST"
+plutil -insert CFBundleDisplayName -string "$APP_NAME" "$PLIST"
+plutil -insert CFBundleIdentifier -string "$BUNDLE_ID" "$PLIST"
+plutil -insert CFBundleExecutable -string "$APP_NAME" "$PLIST"
+plutil -insert CFBundlePackageType -string 'APPL' "$PLIST"
+plutil -insert CFBundleShortVersionString -string "$VERSION" "$PLIST"
+plutil -insert CFBundleVersion -string "$BUILD" "$PLIST"
+plutil -insert CFBundleIconFile -string 'AppIcon' "$PLIST"
+plutil -insert CFBundleDevelopmentRegion -string 'en' "$PLIST"
+plutil -insert LSMinimumSystemVersion -string "$MIN_MACOS" "$PLIST"
+plutil -insert LSApplicationCategoryType -string 'public.app-category.music' "$PLIST"
+plutil -insert NSPrincipalClass -string 'NSApplication' "$PLIST"
+plutil -insert NSHighResolutionCapable -bool YES "$PLIST"
+plutil -insert NSAppTransportSecurity -dictionary "$PLIST"
+plutil -insert NSAppTransportSecurity.NSAllowsArbitraryLoadsForMedia -bool YES "$PLIST"
+plutil -lint "$PLIST" >/dev/null
 
 # --- signature --------------------------------------------------------------
 if [ "$SIGN_ID" = "-" ]; then

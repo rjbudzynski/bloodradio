@@ -58,6 +58,7 @@ pub fn on_key(mut s: State, ev: terminal.Event) -> tui.Action needs {
             if s.editing {
                 if code == terminal.KEY_ENTER {
                     s.editing = false
+                    s.sh.query = s.edit_query.clone()
                     refresh(mut s)
                     persist(mut s)
                     return .Redraw
@@ -67,11 +68,14 @@ pub fn on_key(mut s: State, ev: terminal.Event) -> tui.Action needs {
                     return .Redraw
                 }
                 if code == terminal.KEY_BACKSPACE {
-                    s.sh.query = drop_last(s.sh.query)
+                    s.edit_query = drop_last(s.edit_query)
                     return .Redraw
                 }
-                if code >= 32 && code < 127 {
-                    std.text.push_scalar(mut s.sh.query, code)
+                // code is the typed Unicode scalar; accept any printable
+                // (space and up, except DEL), so "nowy świat" types fine.
+                // Control-range codes (< 32) and DEL (127) are not text.
+                if code >= 32 && code != 127 {
+                    std.text.push_scalar(mut s.edit_query, code)
                     return .Redraw
                 }
                 return .None
@@ -117,7 +121,7 @@ pub fn on_key(mut s: State, ev: terminal.Event) -> tui.Action needs {
                 }
                 if code == '/' {
                     s.editing = true
-                    s.sh.query = ""
+                    s.edit_query = s.sh.query.clone()
                     return .Redraw
                 }
                 if code == 's' {
@@ -149,7 +153,7 @@ pub fn draw(s: State, mut v: tui.View<Msg>) needs { std.sys.Clock } {
         v.text("bloodradio   ${now_line(s)}", .{ bold: true })
         v.text(tabs_line(s), .{ dim: true })
         if s.editing {
-            v.text("Search: ${s.sh.query}_   (Enter to search, Esc to cancel)", .{ bold: true })
+            v.text("Search: ${s.edit_query}_   (Enter to search, Esc to cancel)", .{ bold: true })
         } else if s.sh.query.len() > 0 {
             v.text("Search: ${s.sh.query}   (press / to edit)", .{ dim: true })
         }

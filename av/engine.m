@@ -51,8 +51,26 @@ static void clear_title(void) {
 static void set_title_if_current(uint64_t gen, const char *cs) {
     pthread_mutex_lock(&gTitleLock);
     if (gen == gTitleGen) {
-        strncpy(gTitle, cs, sizeof(gTitle) - 1);
-        gTitle[sizeof(gTitle) - 1] = '\0';
+        size_t cap = sizeof(gTitle) - 1;
+        size_t total = strlen(cs);
+        size_t n = total < cap ? total : cap;
+        // Back off to a UTF-8 scalar boundary: a hard 511-byte cut through a
+        // multi-byte sequence would make the whole title undecodable in
+        // Blood (from_utf8_slice ?? ""), losing a perfectly good title.
+        // When truncated, walk back over continuation bytes to the lead
+        // byte; drop the partial sequence unless it fits whole in the cap.
+        if (total > cap) {
+            while (n > 0 && (((unsigned char)cs[n - 1]) & 0xC0) == 0x80) { n--; }
+            if (n > 0) {
+                unsigned char lead = (unsigned char)cs[n - 1];
+                size_t want = (lead & 0xE0) == 0xC0 ? 2
+                            : (lead & 0xF0) == 0xE0 ? 3
+                            : (lead & 0xF8) == 0xF0 ? 4 : 1;
+                if (want > 1 && (n - 1) + want > cap) { n--; }
+            }
+        }
+        memcpy(gTitle, cs, n);
+        gTitle[n] = '\0';
     }
     pthread_mutex_unlock(&gTitleLock);
 }
@@ -202,16 +220,7 @@ int av_toggle_pause(void) {
 
 void av_set_volume(int volume) { [engine() setVolume:volume]; }
 
-void av_stop(void) { [engine() stop]; }
-
 int av_status(void) { return [engine() status]; }
-
-/// itemStatus*100 + timeControlStatus*10 + paused, for diagnostics.
-int av_debug(void) {
-    AvEngine *e = engine();
-    if (e.item == nil) { return -1; }
-    return (int)e.item.status * 100 + (int)e.player.timeControlStatus * 10 + (e.paused ? 1 : 0);
-}
 
 /// Runs the main run loop for `ms` milliseconds so AVFoundation callbacks fire.
 void av_pump_ms(int ms) {

@@ -16,22 +16,6 @@ pub struct Station {
     pub favicon: str = "",
 }
 
-/// A browse category from the directory: a tag, country, language or codec.
-@derive(std.Json)
-pub struct Category {
-    pub name: str = "",
-    pub stationcount: u64 = 0,
-}
-
-/// Which attribute a category list is grouped by.
-@derive(Copy, std.Eq, std.Show)
-pub enum CategoryKind {
-    Tag,
-    Country,
-    Language,
-    Codec,
-}
-
 /// How the browse list is sorted.
 @derive(Copy, std.Eq, std.Show)
 pub enum Sort {
@@ -119,7 +103,6 @@ pub service Player {
     fn play(url: str, volume: u64) fails { PlaybackError };
     fn toggle_pause() -> bool;
     fn set_volume(volume: u64);
-    fn stop();
     fn status() -> Playback;
     fn title() -> str;
 }

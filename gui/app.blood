@@ -60,12 +60,6 @@ pub fn play_selected(mut s: State) -> () needs { core.Player, std.sys.Clock } {
     }
 }
 
-pub fn bump_volume(mut s: State, delta: i64) -> () needs { core.Player } {
-    s.sh.volume = core.bumped_volume(s.sh.volume, delta)
-    core.Player.set_volume(s.sh.volume)
-    s.dirty = true
-}
-
 /// Favorite acts on the selected station — the same target as Play (see
 /// README); the panel on the right still describes the playing station.
 pub fn toggle_favorite(mut s: State) -> () needs { std.sys.Fs, std.sys.Env } {

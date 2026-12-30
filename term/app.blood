@@ -7,17 +7,20 @@ pub enum Msg {
 }
 
 /// Everything the terminal UI shows and persists: shared state plus the
-/// search-editing flag and display-only fields.
+/// search-editing flag and display-only fields. While editing, keystrokes
+/// go to `edit_query` (seeded from the committed query); Enter commits it,
+/// Esc discards it — matching radiogo's searchInput/searchQuery split.
 pub struct State {
     pub sh: core.Shared = core.Shared {},
     pub editing: bool = false,
+    pub edit_query: str = "",
     pub status: core.Playback = .Idle,
     pub message: str = "",
     pub dirty: bool = false,
 }
 
 pub fn State.new() -> State {
-    State { sh: core.Shared {}, editing: false, status: .Idle, message: "", dirty: false }
+    State { sh: core.Shared {}, editing: false, edit_query: "", status: .Idle, message: "", dirty: false }
 }
 
 /// How many rows the active tab lists.

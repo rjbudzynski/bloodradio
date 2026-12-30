@@ -7,14 +7,12 @@ pub shareable extern service Engine {
     fn play(url: [u8], volume: i32) = "av_play";
     fn toggle_pause() = "av_toggle_pause";
     fn set_volume(volume: i32) = "av_set_volume";
-    fn stop() = "av_stop";
     /// 0 idle, 1 loading, 2 playing, 3 paused, 4 failed.
     fn status() -> i32 = "av_status";
     /// Copies the current ICY title into `buf` (NUL-terminated); returns its length.
     fn title(buf: [u8]) -> i32 = "av_title";
     /// Runs the main run loop for `ms` milliseconds (terminal apps call this to deliver callbacks).
     fn pump(ms: i32) = "av_pump_ms";
-    fn debug() -> i32 = "av_debug";
 }
 
 /// The core.Player service on top of AVFoundation.
@@ -39,11 +37,6 @@ pub layer Live: core.Player needs { Engine } {
     fn set_volume(volume: u64) {
         Engine.start()
         Engine.set_volume(volume.to_i32())
-    }
-
-    fn stop() {
-        Engine.start()
-        Engine.stop()
     }
 
     fn status() -> core.Playback {

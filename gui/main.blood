@@ -12,16 +12,14 @@ pub enum Msg {
     Search(str),
     SearchNow(u64),
     ClearSearch,
-    VolumeUp,
-    VolumeDown,
     Volume(f32),
 }
 
 fn sort_label(s: core.Sort) -> str {
     match s {
-        .Votes => "votes",
-        .Bitrate => "bitrate",
-        .Name => "name",
+        .Votes => "votes↓",
+        .Bitrate => "bitrate↓",
+        .Name => "name↑",
     }
 }
 
@@ -213,8 +211,6 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             refresh(mut s)
             persist(mut s)
         },
-        .VolumeUp => bump_volume(mut s, 5),
-        .VolumeDown => bump_volume(mut s, -5),
         .Volume(f) => {
             let iv = core.volume_from_slider(f)
             s.sh.volume = iv
