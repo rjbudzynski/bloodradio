@@ -22,7 +22,7 @@ Needs macOS 15+ arm64, Xcode Command Line Tools, Blood 0.0.26 (`~/.blood/bin` on
 
 ```sh
 blood check                              # type-check all four members
-blood test core                          # 9 unit tests
+blood test core                          # 24 unit tests
 blood build term.main -o bin/bloodradio  # terminal UI
 blood build gui.main  -o bin/bloodradio-gui
 scripts/bundle.sh                        # -> dist/Bloodradio.app (see docs/blood-notes.md)
@@ -34,7 +34,7 @@ scripts/bundle.sh                        # -> dist/Bloodradio.app (see docs/bloo
 
 | Member | What lives there |
 |---|---|
-| `core/` | `types.blood` (Station, Sort, Playback, `Player` service), `browser.blood` (radio-browser API), `paths.blood` (XDG paths), `store.blood` (favorites/state JSON, `radio.m3u`), `history.blood` (dedupe, banner + URL-title filtering). Has all tests. |
+| `core/` | `types.blood` (Station, Sort, Playback, `Player` service), `browser.blood` (radio-browser API), `paths.blood` (XDG paths), `store.blood` (favorites/state JSON, `radio.m3u`, `Shared` frontend state/helpers), `history.blood` (dedupe, banner + URL-title filtering). Has all 24 tests. |
 | `av/` | The only FFI member. `engine.m` (AVFoundation `AVPlayer`, ICY titles), `av.blood` (`extern service Engine` + `layer Live: core.Player`). |
 | `term/` | Terminal UI (`pkg/tui`): `app.blood` state + logic, `main.blood` view, keys, 250 ms tick task. |
 | `gui/` | Native window (`pkg/ui`): `app.blood` state + logic, `main.blood` view + messages. |
@@ -55,8 +55,9 @@ Shared behaviour goes in `core/` (both front-ends must behave the same); keep UI
   through `pkg/tui`/`pkg/ui` C entry points) — that is fine. Host services still come via
   bundles: never list `std.sys.Stdio` or `std.sys.Clock` in `provide`; `http.Client.Host`
   already includes `std.sys.Host` (listing both is `ambiguous_provider`).
-- **Tests** live beside `core` code (`*_tests` in the same file): `provide { std.sys.MemFs,
+- **Tests** live beside `core` code (inline `test` blocks in the same file): `provide { std.sys.MemFs,
   std.sys.Env.Test }` for files, `std.sys.Clock.Fixed` for time. Add a test for behaviour changes.
+  All 24 tests are currently in `core`; see `TODO.md` §Test gaps for the remaining seams.
 - No new dependencies for what `std`/first-party `pkg` already ship (http, json, tui, ui, flac).
 - Prefer the compiler's hints: most diagnostics name the exact fix (`write { f => ... }`,
   `add needs { ... }`, `pass x.clone() here`). Read the first error only; cascades are noise.
@@ -88,7 +89,9 @@ Full table in `docs/blood-notes.md`; the five that bite every time:
 - Closures are `{ x => ... }`; if the callee's parameter is declared `move`, write
   `{ move x => ... }` (interpolated strings must `clone`).
 - Linear values (`Channel`, `Sink`, `Task`) must be consumed exactly once on every exit path;
-  see the tick-task recipe in `docs/blood-notes.md`.
+  see the tick-task recipe in `docs/blood-notes.md`. Note the known resume item:
+  `term.tick_loop` currently exits on any `try_send` error — distinguish
+  `Full` (skip a cycle) from `Closed` (exit) when work resumes.
 - Slicing `str` with `s[i..j]` traps on UTF-8 boundaries at runtime; iterate `.chars()` and
   `std.text.push_scalar`, or decode bytes with `std.text.from_utf8_slice(...) ?? ""`.
 

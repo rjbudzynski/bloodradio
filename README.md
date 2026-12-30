@@ -8,9 +8,10 @@ history — with two front-ends (a terminal UI and a native window) sharing one 
 
 ![the desktop window](docs/gui.png)
 
-**Status: usable MVP.** Both front-ends play real stations, share `favorites.json`/`state.json`
+**Status: usable MVP, development paused (2026-12-29).** Both front-ends play real stations, share `favorites.json`/`state.json`
 with the Go radiogo app, and build as a double-clickable `.app`. It is a port onto a pre-alpha
-compiler, so expect rough edges; see [Known gaps](#known-gaps-compared-with-radiogo).
+compiler, so expect rough edges; see [Known gaps](#known-gaps-compared-with-radiogo) and
+`TODO.md` §Resume queue for the paused-work handoff.
 
 For coding agents: read [AGENTS.md](AGENTS.md) (repo rules and the Blood skill pointer) and
 [docs/blood-notes.md](docs/blood-notes.md) (the gotchas this app cost us).
@@ -34,8 +35,10 @@ blood build gui.main  -o bin/bloodradio-gui         # desktop window
 ```
 
 `blood check` (workspace root) type-checks every member; `blood test core` runs the unit tests
-(9 tests: radio-browser query encoding, history banner/dedupe/URL rules, favorites + `radio.m3u`
-round-trip, state round-trip with partial JSON, XDG path resolution).
+(24 tests: radio-browser query encoding, history banner/dedupe/URL rules, favorites + `radio.m3u`
+round-trip, state round-trip with partial JSON, XDG path resolution, corrupt-file
+backups, load clamping, shared-front-end state logic, search options, and `radio.m3u`
+newline sanitization).
 
 ### A double-clickable `.app`
 
@@ -67,7 +70,7 @@ xcrun stapler staple dist/Bloodradio.app
 
 | Member | Role |
 |---|---|
-| `core` | `types.blood` (Station, categories, sort, Playback, the `Player` service), `browser.blood` (radio-browser search/top/categories on `pkg/http`), `paths.blood` (XDG paths), `store.blood` (favorites + state JSON, atomic writes, `radio.m3u`), `history.blood` (station-banner detection, dedupe, 30-entry cap, URL-like-title filtering) |
+| `core` | `types.blood` (Station, Sort, Playback, shared playability/volume helpers, the `Player` service), `browser.blood` (radio-browser search on `pkg/http`), `paths.blood` (XDG paths), `store.blood` (favorites + state JSON, atomic writes, `radio.m3u`, `core.Shared` frontend state and helpers), `history.blood` (station-banner detection, dedupe, 30-entry cap, URL-like-title filtering) |
 | `av` | The macOS playback backend: `engine.m` (AVFoundation `AVPlayer`, ICY titles via `AVPlayerItemMetadataOutput`, live status), `av.blood` (`extern service Engine` + `layer Live: core.Player`) |
 | `term` | Terminal UI on `pkg/tui`: browse / favorites / help tabs, search, sort, volume, pause, history pane |
 | `gui` | Native window on `pkg/ui`: search field with clear button, sort, pill tabs, station list, now-playing / selected card, play/pause, volume slider, favorite toggle, history |
@@ -140,6 +143,11 @@ Both front-ends read and write the same files the Go radiogo app uses, so state 
   `AVPlayer.volume`.
 
 ## Known gaps compared with radiogo
+
+- **Synchronous directory traffic**: startup, sort, reload, and committed
+  searches block the UI thread (up to the 15 s request timeout). Async fetch
+  via worker threads is deferred — see TODO.md §3 / `spike/async-fetch` for the
+  Blood 0.0.26 evidence.
 
 - **Codec coverage**: AVFoundation plays MP3, AAC/AAC+ and HLS streams (~99% of the
   radio-browser directory); Ogg Vorbis stations (~0.7%) do not play. mpv played everything.

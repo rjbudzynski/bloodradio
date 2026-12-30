@@ -1,21 +1,47 @@
 # TODO — code review handoff (2026-12-29)
 
-Review of the whole project: ~1,800 lines across `core/` (shared logic),
-`av/` (AVFoundation FFI), `term/` (TUI), `gui/` (native window), plus
-`scripts/`. Findings below are from inspection, cross-checked with the
-toolchain. P1 = fix first, P2 = next, P3 = when convenient.
+> **Paused checkpoint (2026-12-29, after P3 sweep commit `1f88c58`).**
+> Development is paused with `main` clean and synchronized with origin.
+> Resume by reading this file, `AGENTS.md`, and `docs/blood-notes.md`,
+> then running the verification commands in §Verification protocol.
+> Do not merge `spike/async-fetch` (`5f7ff08`, pushed for reference):
+> it is a DO-NOT-MERGE prototype proving the async delivery plumbing while
+> showing worker-thread HTTP hangs in Blood 0.0.26.
+>
+> Current verified baseline on `main` at the pause:
+>
+> - `blood check` — clean, all four members
+> - `blood test core` — 24/24 pass
+> - `blood build term.main` / `blood build gui.main` — both link
+> - `blood lint` — exit 1, 11 findings (pre-existing classes; see
+>   §Resume queue for the current list)
+> - `scripts/bundle.sh` — builds and signs `dist/Bloodradio.app`
+>
+> First resume targets are listed in §Resume queue below.
+
+Review of the whole project. Findings below are from inspection, cross-checked
+with the toolchain. P1 = fix first, P2 = next, P3 = when convenient.
+The original review baseline and findings are retained as history; items
+completed since then are marked DONE and the current pause/resume state is in
+§Resume queue.
 
 ## Baseline verified at review time
 
 - `blood check` — clean, all four members
-- `blood test core` — 9/9 pass
+- `blood test core` — initially 9/9 pass; **24/24 pass at the pause checkpoint**
 - `blood build term.main` / `blood build gui.main` — both link
-- `blood lint` — exit 1, warnings only: 5× `silent_catch`, needless
-  clones, 2× `unused_needs` (`term.init`, `term.tick_loop`), 1×
-  `swappable_str_params` advice on `core.record_track`
-- No live GUI/TUI run was done for the review; manually verify UI
-  changes per the protocol in `AGENTS.md` / `docs/blood-notes.md`
-  (isolated `XDG_CONFIG_HOME`, pty for TUI, accessibility tree for GUI)
+- `blood lint` — exit 1 at both checkpoints. At the pause checkpoint it reports
+  11 findings: `silent_catch` in `core/store.blood` (`ensure_dir`,
+  `backup_corrupt`, two favourities writes, `save_state`), `silent_catch` in
+  `core/browser.blood` (`get_ua`, documented fallback), needless clones in
+  `core.m3u_text` and `gui.details`, `swappable_str_params` on
+  `core.record_track`, and `unused_needs` on `term.tick_loop`.
+- No live GUI/TUI run was done for the initial review; the subsequent
+  implementation commits were verified per the protocol in `AGENTS.md` /
+  `docs/blood-notes.md` (isolated `XDG_CONFIG_HOME`, pty for TUI,
+  accessibility/state-file checks for GUI). GUI AX probing remains flaky for
+  background-launched processes; prefer state-file evidence plus process
+  liveness when AX window addressing is unreliable.
 
 ## What's good (keep doing this)
 
@@ -206,11 +232,11 @@ the four test-gap suggestions landed (clean_history cap, clamp-on-load
 already in P1, pure-logic tests in P2 #7); remaining suggestion:
 `http.Client.Stub` request test for `core.search`.
 
-- [ ] **TUI search is ASCII-only** (`term/main.blood` accepts codes
+- [x] **TUI search is ASCII-only** (`term/main.blood` accepts codes
       32–126): can't type "nowy świat" in the TUI though core encodes
       it. `/` also clears the query immediately, so Esc "cancel" can't
       restore it.
-- [ ] **History times sliced, not validated**: `entry.time[11..16]` in
+- [x] **History times sliced, not validated**: `entry.time[11..16]` in
       three places assumes ASCII RFC3339; a corrupt multibyte `time`
       in `state.json` can trap (`utf8_boundary`, see
       `docs/blood-notes.md`). `clean_history` also doesn't cap length —
@@ -219,22 +245,22 @@ already in P1, pure-logic tests in P2 #7); remaining suggestion:
       `clean_history`; add the missing empty-title guard to
       `record_track` itself (`core/history.blood`) instead of relying
       on callers.
-- [ ] **`fold()` comment overclaims** (`core/history.blood`): non-ASCII
+- [x] **`fold()` comment overclaims** (`core/history.blood`): non-ASCII
       scalars pass through, so `Ś ≠ ś ≠ S`; the banner test passes via
       the 60% common-prefix heuristic, not folding. Fix comment or fold.
-- [ ] **Name sort is Z→A**: both front-ends hardcode `reverse: true`
+- [x] **Name sort is Z→A**: both front-ends hardcode `reverse: true`
       with `order=name`. Confirm inherited radiogo intent; if not,
       `reverse = sort != .Name`.
-- [ ] **`m3u_text` newline injection** (`core/store.blood`): station
+- [x] **`m3u_text` newline injection** (`core/store.blood`): station
       names/URLs from the API aren't sanitized; embedded `\n` corrupts
       or spoofs playlist entries.
-- [ ] **512-byte title truncation can split UTF-8** (`av/engine.m`),
+- [x] **512-byte title truncation can split UTF-8** (`av/engine.m`),
       and Blood then drops the whole title (`from_utf8_slice ?? ""` in
       `av/av.blood`). Truncate on a scalar boundary.
-- [ ] **`get_ua` silent catch** drops the User-Agent header on failure
+- [x] **`get_ua` silent catch** drops the User-Agent header on failure
       (`core/browser.blood`); the directory may rate-limit UA-less
       clients. At least lint-allow with a comment.
-- [ ] **Dead code** (delete or wire up):
+- [x] **Dead code** (delete or wire up):
   - `core.categories()` / `search_category()` — no callers; country/
     language paths ignore `limit` while tag/codec honour it
     (`core/browser.blood`).
@@ -244,40 +270,95 @@ already in P1, pure-logic tests in P2 #7); remaining suggestion:
   - `av.Engine.debug()` / `av_debug` — diagnostic only, unused.
   - GUI `VolumeUp` / `VolumeDown` message variants — slider only.
   - TUI `history_label` (`term/app.blood`) — superseded by `row_label`.
-- [ ] **`scripts/bundle.sh` nits** (dev-only, low priority): env
+- [x] **`scripts/bundle.sh` nits** (dev-only, low priority): env
       `VERSION`/`BUNDLE_ID` interpolated unescaped into the Info.plist
       heredoc (`plutil -lint` catches malformed XML, not semantics);
       `SIGN_ID=""` falls into the Developer ID branch and fails.
 
 ## Test gaps (cross-cutting)
 
-All 9 tests live in `core`. Nothing covers: volume/tab clamping on
-load, GUI debounce generation, `categories()` limit handling,
-corrupt-file load/save behaviour, `m3u_text` sanitization, or any
-front-end pure logic. Suggested additions, cheapest first:
+At the pause checkpoint, all 24 tests live in `core`. Covered now: volume/tab
+clamping on load, corrupt-file backup, clean-history cap, empty-title guard,
+`m3u_text` sanitization, shared pure logic extracted under P2 #7, path
+resolution, and history rules. Still useful to add, cheapest first:
 
-1. `clean_history` cap + invalid-time handling (`core/history.blood`)
-2. Clamp-on-load for volume/tab (`core/store.blood` `load_state`)
-3. `http.Client.Stub` test that `search` builds the expected request
-4. Pure-logic tests for whatever moves to `core` under P2 #7
+1. `http.Client.Stub` test that `core.search` builds the expected request and
+   handles representative success/failure responses.
+2. Front-end pure-transition tests if logic is moved behind testable seams:
+   GUI debounce generation and TUI edit-buffer/Esc/Unicode behavior.
+3. AV-layer/engine tests where a Blood-side seam exists; keep native engine
+   verification as a manual isolated-config smoke test unless a stable test
+   harness is available.
 
 ## Suggested order of work
 
-1. P1 #1 + P2 #5 — dirty flags / quit flush / load clamping (small, high value)
-2. P1 #2 — corrupt-file backup + surface save failures
-3. P2 #4 + P2 #6 — URL validation before history; XDG for mpv playlist
-4. P2 #7 — deduplicate front-end logic into `core` (enables tests for 1–3)
+Items 1–4 and 6–7 are done on `main` at the pause checkpoint. Item 5 is
+deferred as described above.
+
+1. ~~P1 #1 + P2 #5 — dirty flags / quit flush / load clamping~~ DONE
+2. ~~P1 #2 — corrupt-file backup + surface save failures~~ DONE
+3. ~~P2 #4 + P2 #6 — URL validation before history; XDG for mpv playlist~~ DONE
+4. ~~P2 #7 — deduplicate front-end logic into `core`~~ DONE
 5. ~~P2 #3 — async directory fetches~~ DEFERRED (spiked 2026-12-29 on
    `spike/async-fetch`: worker HTTP hangs with both `http.Client.Live`
    and `http.Client.Reactor` in Blood 0.0.26; delivery plumbing proven.
    Keep synchronous fetch; revisit when the toolchain matures.)
-6. P2 #8, P2 #9 — engine title generation, GUI search generation
-7. P3 sweep + test-gap additions
+6. ~~P2 #8, P2 #9 — engine title generation, GUI search generation~~ DONE
+7. ~~P3 sweep + test-gap additions~~ DONE except the optional stubbed-HTTP
+   test noted under Test gaps.
+
+## Resume queue (post-pause review, 2026-12-29)
+
+These were identified in the end-of-session review and are **not yet fixed**.
+Start here on resume, treating each as a separate change with its own test:
+
+1. **TUI tick loop dies on `Full`.** `term/main.blood` `tick_loop` returns on
+   any `try_send` error; distinguish `Full` (skip/retry next cycle) from
+   `Closed` (exit). A ≤15 s synchronous search can fill the 16-slot inbox and
+   permanently stop engine pumping/status/title updates while keys still work.
+2. **History-at-cap may not persist.** `core.record_new_track` reports change
+   by length; at 30 entries a prepend+drop leaves length unchanged, so polls
+   do not mark dirty. Detect by newest-row identity/content instead.
+3. **URL validation is prefix-only.** `core.playable_url` accepts
+   `https://` with no host and other malformed values; `av.Live.play` then
+   reports success even if `NSURL` creation fails in `engine.m`. Require a
+   parseable URL with a host, and make the engine boundary fail before
+   `note_station_switch` when construction fails.
+4. **Read failures bypass corrupt backup.** `load_favorites`/`load_state`
+   treat `exists`/`read_text` failures (including invalid UTF-8) as
+   missing/empty, so no `.bak` is made before a later save overwrites the file.
+   Back up any existing-but-unreadable store file when possible.
+5. **Poll-time persist failure loses retry intent.** Both poll loops clear
+   `dirty` regardless of `persist` result. Clear only on success (or keep a
+   retry flag), and consider distinguishing partial `save_favorites` success
+   (`favorites.json` written, `radio.m3u` failed) in the user message.
+6. **External display text is unsanitized.** API/stream strings (names, tags,
+   URLs, titles) flow into both UIs' text leaves. Decide on control-character
+   stripping/escaping at the core boundary or use framework untrusted-text
+   leaves where available; do not assume a proven exploit without tracing the
+   leaves.
+7. **Test seams.** Add the `http.Client.Stub` search test; add front-end
+   transition tests if seams are introduced. There is still no CI.
+8. **Lint debt (11 findings at pause).** `silent_catch` in
+   `core/store.blood`/`core/browser.blood` (several are intentional bool
+   fallbacks — name expected failures or document), needless clones in
+   `core.m3u_text` and `gui.details`, `swappable_str_params` on
+   `core.record_track`, `unused_needs` on `term.tick_loop`.
+9. **FFI contract note.** `av.Engine` is declared `shareable` while
+   `engine.m` is main-thread affine with an unsynchronized lazy singleton.
+   Current callers are UI-thread only; document that constraint or narrow the
+   service contract if the toolchain allows.
+10. **Accepted product limits.** Synchronous directory fetch (P2 #3 deferred),
+    AVFoundation codec limits (Ogg/live FLAC), no category browser, no
+    Linux/Windows backend, manual signing/notarization, no CI.
 
 ## Verification protocol for whoever picks this up
 
 Per `AGENTS.md`: `blood check`, `blood test core`, build both
-front-ends; TUI under a pty and GUI via accessibility tree + screenshot,
-always with an isolated `XDG_CONFIG_HOME` (and note P2 #6 until fixed:
-the mpv playlist is *not* isolated until then). Rebuild the `.app`
-via `scripts/bundle.sh` if `gui/` or `av/engine.m` changes.
+front-ends; TUI under a pty and GUI via accessibility tree + screenshot —
+always with an isolated `XDG_CONFIG_HOME`, and unset `HOME` for destructive
+probes (the real `std.sys.Env` layer may ignore a harness `HOME` override;
+see `docs/blood-notes.md`). The mpv playlist now honours XDG too. Rebuild the
+`.app` via `scripts/bundle.sh` if `gui/` or `av/engine.m` changes. At the pause
+checkpoint the expected results are: check clean, **24/24 tests pass**, both
+builds link, lint exit 1 with the 11 findings listed in §Resume queue.

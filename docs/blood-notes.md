@@ -4,6 +4,13 @@ Field notes from building bloodradio on Blood 0.0.26 (macOS arm64). The compiler
 `share/skill/SKILL.md` covers syntax and `std`; this file covers the things that cost
 compile-error round-trips or silent bugs here. When in doubt, `blood show --sig <sym>` wins.
 
+**Pause checkpoint (2026-12-29):** `main` is clean and synchronized with origin at
+`1f88c58`. `blood check` is clean, `blood test core` passes 24/24, both front-ends
+build, and `scripts/bundle.sh` builds the `.app`. `blood lint` still exits 1 with
+11 known findings (see `TODO.md` §Resume queue). The do-not-merge
+`spike/async-fetch` branch (`5f7ff08`, pushed for reference) contains the async
+fetch prototype and the worker-HTTP hang evidence summarized below.
+
 ## 1. Workspace and manifests
 
 - `workspace.blood` lists members and holds **all** `Grant`s. A member's `package.blood` may
@@ -88,6 +95,10 @@ let status = scope {
 
 - A linear local cannot be moved into `fork { … }`: call `x.share()` inside the fork (for
   `Sink`) or wrap state in `std.sync.Shared` (`x.share()` inside the fork).
+- **Known resume defect in the recipe below:** `tick_loop` currently returns on
+  *any* `try_send` error. `Full` (inbox saturated during a long synchronous
+  search) must be distinguished from `Closed` — skip/retry the cycle on
+  `Full`, exit only on `Closed`. Tracked as resume item 1 in `TODO.md`.
 
 ## 4. Strings, JSON, errors
 
@@ -177,8 +188,7 @@ v.stack("searchwrap", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 } }) { mut v =>
   `av.Engine.pump(200)` (`CFRunLoopRunInMode(..., 0.2, false)`). 20 ms was too short; 120–200 ms
   per 250 ms tick works. Without pumping, metadata never arrives and status stays `Loading`.
 - Status: `Failed` on `AVPlayerItemStatusFailed`; `Paused` when the pause flag is set;
-  `Playing` when `player.timeControlStatus == Playing`; else `Loading`. `av_debug()` returns
-  `itemStatus*100 + tcs*10 + paused` for diagnosis.
+  `Playing` when `player.timeControlStatus == Playing`; else `Loading`.
 - Metadata: one group holds several items — take only `icy/StreamTitle` (`m.key == "StreamTitle"`
   or identifier ending `/StreamTitle`), skip `http(s)://` values. Live365 sends `icy/StreamUrl`
   alongside (cover art or `blankart.jpg` URL last).
@@ -187,7 +197,7 @@ v.stack("searchwrap", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 } }) { mut v =>
 - Codec boundary: MP3/AAC/AAC+/HLS play; Ogg does not; FLAC only when the server supports byte
   ranges (a live chunked FLAC stream fails in ~1 s). No Blood stdlib audio output/codecs.
 - Clang compiles `engine.m` with `-fobjc-arc`; link `AVFoundation`, `Foundation`, `CoreMedia`.
-- `av/engine.m` is 200 lines of Objective-C inside a Blood FFI package: `extern service Engine`
+- `av/engine.m` is an Objective-C shim inside a Blood FFI package: `extern service Engine`
   in `av.blood` maps `[u8]` to `(ptr, size_t)`; `layer Live: core.Player` wraps it so the app
   depends on `core.Player`, not on the FFI.
 
@@ -216,7 +226,28 @@ v.stack("searchwrap", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 } }) { mut v =>
 - **Rebuild outputs**: `bin/` and `dist/` are gitignored; a rebuilt binary does not update a
   running `.app` — quit and relaunch.
 
-## 9. Debugging checklist
+## 10. Async directory fetch — do not retry blindly (spike verdict, 2026-12-29)
+
+The delivery plumbing for async fetch **works**: fork a `PoolTasks` worker,
+run the search, send a generation-tagged outcome into the existing inbox
+`Sink`, and wake the runtime with `terminal.Waker` (same pattern as the tick
+loop). `init` then renders immediately with a loading state.
+
+The HTTP exchange itself **hangs from a worker thread in Blood 0.0.26 with
+both clients**: `http.Client.Live` connects (ESTABLISHED :443) and parks in
+`__ulock_wait2` inside the client; `http.Client.Reactor` resolves/connects but
+its leader/follower threads sit in sync-waits with no leader polling. The same
+call on the main thread returns in ~0.2–2 s. Evidence, prototype, and the
+`Msg.Debug` diagnostic ladder are preserved on branch `spike/async-fetch`
+(commit `5f7ff08`, pushed, DO NOT MERGE). Decision: keep fetches synchronous
+on the UI thread; re-spike on toolchain upgrades before redesigning. If the
+Reactor is retried, note that swapping `http.Client.Host` for
+`Client.Reactor(...)` in `provide` collides (`ambiguous_provider`) — list the
+Reactor's providers by hand instead (Poll/TlsRoots/Clock/Random/Net/Dns
+layers, `http.DnsLookup`, `std.tasks.PoolTasks`, `std.sys.SystemEnv`,
+`std.sys.SystemFs`) and let the checker name each missing one.
+
+## 11. Debugging checklist
 
 - A `[loading]` that never flips: is a tick actually running (see §5)? In the TUI, is
   `av.Engine.pump` called? Is `status()` reading `timeControlStatus` on the main thread?
